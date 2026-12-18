@@ -1,5 +1,7 @@
 import { mockStore, MOCK_USERS, MOCK_HOSPITALS } from './mockStore.js';
 import { getSupabaseClient } from './supabase.js';
+import { getWorkflowAutoPilot } from '../utils/workflowNotifications.js';
+import { WorkflowHistoryEntry, WorkflowStage, UserRole } from '../types/index.js';
 
 export const API_BASE = (import.meta.env.VITE_API_URL ? `${import.meta.env.VITE_API_URL}/api` : '/api');
 
@@ -86,6 +88,475 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
     }
   };
 
+  // Helper: Emit role-targeted alert into Supabase + mockStore
+  const pushWorkflowAlert = async (params: {
+    severity: 'INFO' | 'WARNING' | 'CRITICAL';
+    type: string;
+    entityId: string;
+    hospitalId: string;
+    targetRole: UserRole;
+    title: string;
+    message: string;
+  }) => {
+    const alertRow = {
+      id: 'ALT_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      severity: params.severity,
+      type: params.type,
+      entity_id: params.entityId,
+      hospital_id: params.hospitalId,
+      title: params.title,
+      message: params.message,
+      is_acknowledged: false,
+      escalation_level: params.severity === 'CRITICAL' ? 1 : 0,
+      channel: `ROLE:${params.targetRole}`,
+      delivery_status: 'SENT' as const,
+      created_at: new Date().toISOString(),
+    };
+
+    if (sb) {
+      try {
+        await sb.from('alerts').insert([alertRow]);
+      } catch (e) {
+        console.warn('[Supabase Workflow Alert Error]:', e);
+      }
+    }
+    mockStore.alerts.unshift(alertRow as any);
+    return alertRow;
+  };
+
+  // Helper: Load current inventory list (Supabase preferred, fallback to mockStore)
+  const loadLiveInventory = async () => {
+    if (sb) {
+      try {
+        const { data: invData } = await sb.from('blood_inventory').select('*');
+        if (invData && invData.length > 0) {
+          return invData.map((item: any) => ({
+            ...item,
+            hospital_name: mockStore.hospitals.find(h => h.id === item.hospital_id)?.name || item.hospital_id,
+            available_quantity: Math.max(0, (item.quantity_total || 0) - (item.quantity_held || 0) - (item.quantity_in_transit || 0)),
+          }));
+        }
+      } catch {}
+    }
+    return mockStore.inventory;
+  };
+
+  // Helper: Select best target hospital for Central System Admin routing
+  const pickTargetHospitalForRequest = async (req: any, preferredHospitalId?: string) => {
+    const invList = await loadLiveInventory();
+    const bg = req.items?.[0]?.blood_group || 'O+';
+    const comp = req.items?.[0]?.component || 'RBC';
+    const qty = Number(req.items?.[0]?.quantity) || 1;
+    const requesterHospId = req.requesting_hospital_id;
+
+    if (preferredHospitalId) {
+      const h = mockStore.hospitals.find(x => x.id === preferredHospitalId);
+      if (h) return { hospital: h, invList };
+    }
+
+    // Rank hospitals other than requester that have matching blood available (prioritizing exact match & >= qty)
+    const candidates = invList.filter((u: any) =>
+      u.hospital_id !== requesterHospId &&
+      u.status === 'AVAILABLE' &&
+      u.blood_group === bg &&
+      u.component === comp &&
+      (u.available_quantity || 0) > 0 &&
+      new Date(u.expiry_date).getTime() > Date.now()
+    );
+
+    const sufficient = candidates
+      .filter((u: any) => (u.available_quantity || 0) >= qty)
+      .sort((a: any, b: any) => {
+        // Prefer H001 (primary hub with both Hospital Admin & Inventory Manager demo logins) on tie, else FEFO
+        if (a.hospital_id === 'H001' && b.hospital_id !== 'H001') return -1;
+        if (b.hospital_id === 'H001' && a.hospital_id !== 'H001') return 1;
+        return new Date(a.expiry_date).getTime() - new Date(b.expiry_date).getTime();
+      });
+
+    if (sufficient.length > 0) {
+      const hId = sufficient[0].hospital_id;
+      const h = mockStore.hospitals.find(x => x.id === hId) || MOCK_HOSPITALS[0];
+      return { hospital: h, invList };
+    }
+
+    // Fallback to primary regional blood hub different from requester (H001 KLE Hospital, or H003 if requester is H001)
+    const defaultHubId = requesterHospId === 'H001' ? 'H003' : 'H001';
+    const fallbackHosp = mockStore.hospitals.find(x => x.id === defaultHubId) || MOCK_HOSPITALS[0];
+    return { hospital: fallbackHosp, invList };
+  };
+
+  // Helper: Persist status & status_history on blood_requests + mockStore
+  const persistWorkflowRequestUpdate = async (
+    reqObj: any,
+    nextStatus: string,
+    historyEntries: WorkflowHistoryEntry[]
+  ) => {
+    const existingHistory: WorkflowHistoryEntry[] = Array.isArray(reqObj.status_history) ? reqObj.status_history : [];
+    const mergedHistory = [...existingHistory, ...historyEntries];
+    const nowIso = new Date().toISOString();
+
+    reqObj.status = nextStatus;
+    reqObj.status_history = mergedHistory;
+    reqObj.updated_at = nowIso;
+
+    if (sb) {
+      try {
+        await sb.from('blood_requests').update({
+          status: nextStatus,
+          status_history: mergedHistory,
+          updated_at: nowIso,
+        }).eq('id', reqObj.id);
+      } catch (e) {
+        console.warn('[Supabase Workflow Update Error]:', e);
+      }
+    }
+
+    const localIdx = mockStore.requests.findIndex(r => r.id === reqObj.id);
+    if (localIdx >= 0) {
+      mockStore.requests[localIdx] = { ...mockStore.requests[localIdx], ...reqObj };
+    }
+    mockStore.saveUserState();
+    return mergedHistory;
+  };
+
+  // Core Workflow Step Orchestrator (Steps 2 -> 3 -> 4 -> 5)
+  const executeWorkflowTransition = async (
+    reqObj: any,
+    action: 'ROUTE_TO_HOSPITAL_ADMIN' | 'FORWARD_TO_INVENTORY' | 'CHECK_INVENTORY' | 'RUN_ALL_REMAINING',
+    optionsArg?: { targetHospitalId?: string; forceAvailability?: 'AVAILABLE' | 'NOT_AVAILABLE'; actorName?: string }
+  ) => {
+    const bg = reqObj.items?.[0]?.blood_group || 'O+';
+    const comp = reqObj.items?.[0]?.component || 'RBC';
+    const reqQty = Number(reqObj.items?.[0]?.quantity) || 1;
+    const requesterHospId = reqObj.requesting_hospital_id || 'H002';
+    const requesterHospName =
+      reqObj.requesting_hospital_name ||
+      mockStore.hospitals.find(h => h.id === requesterHospId)?.name ||
+      requesterHospId;
+
+    const history: WorkflowHistoryEntry[] = Array.isArray(reqObj.status_history) ? reqObj.status_history : [];
+    const currentTargetFromHistory = [...history].reverse().find(h => h.target_hospital_id)?.target_hospital_id;
+
+    // Determine steps to run
+    const runStep2 = action === 'ROUTE_TO_HOSPITAL_ADMIN' || action === 'RUN_ALL_REMAINING';
+    const runStep3 = action === 'FORWARD_TO_INVENTORY' || action === 'RUN_ALL_REMAINING';
+    const runStep4 = action === 'CHECK_INVENTORY' || action === 'RUN_ALL_REMAINING';
+
+    let chosenHospitalId = optionsArg?.targetHospitalId || currentTargetFromHistory;
+    const { hospital: pickedHosp, invList } = await pickTargetHospitalForRequest(reqObj, chosenHospitalId);
+    chosenHospitalId = pickedHosp.id;
+    const chosenHospitalName = pickedHosp.name;
+
+    const addedEntries: WorkflowHistoryEntry[] = [];
+    let finalStatus = reqObj.status || 'PENDING';
+
+    // STEP 2: Central System Admin -> Hospital Admin
+    if (runStep2) {
+      const ts2 = new Date().toISOString();
+      const msg2 = `Central System Admin routed ${reqObj.id} (${reqQty}x ${bg} ${comp}) from ${requesterHospName} to ${chosenHospitalName} (${chosenHospitalId}) Hospital Admin for availability verification.`;
+      addedEntries.push({
+        step: 2,
+        stage: 'SENT_TO_HOSPITAL_ADMIN',
+        actor_role: 'SYSTEM_ADMIN',
+        actor_name: optionsArg?.actorName || 'Dr. Suresh Admin (Central System Admin)',
+        target_role: 'HOSPITAL_ADMIN',
+        target_hospital_id: chosenHospitalId,
+        target_hospital_name: chosenHospitalName,
+        requested_units: reqQty,
+        message: msg2,
+        timestamp: ts2,
+      });
+
+      await pushWorkflowAlert({
+        severity: reqObj.priority === 'EMERGENCY' ? 'CRITICAL' : 'WARNING',
+        type: 'WF_TO_HOSPITAL_ADMIN',
+        entityId: reqObj.id,
+        hospitalId: chosenHospitalId,
+        targetRole: 'HOSPITAL_ADMIN',
+        title: `Action Required: Stock Verification Request (${bg} ${comp})`,
+        message: `Central System Admin forwarded ${reqObj.id} (${reqQty} units ${bg} ${comp} requested by ${requesterHospName}) to ${chosenHospitalName}. Forwarding to Inventory Manager.`,
+      });
+
+      await logAudit('WORKFLOW_ADMIN_ROUTED', 'REQUEST', reqObj.id, {
+        step: 2,
+        target_hospital_id: chosenHospitalId,
+        target_hospital_name: chosenHospitalName,
+      }, currentUser.id || 'U006');
+    }
+
+    // STEP 3: Hospital Admin -> Inventory Manager
+    if (runStep3) {
+      const ts3 = new Date().toISOString();
+      const msg3 = `${chosenHospitalName} Hospital Admin forwarded availability check for ${reqObj.id} (${reqQty}x ${bg} ${comp}) to the ${chosenHospitalName} Inventory Manager.`;
+      addedEntries.push({
+        step: 3,
+        stage: 'PENDING_INVENTORY_CHECK',
+        actor_role: 'HOSPITAL_ADMIN',
+        actor_name: `${chosenHospitalName} Hospital Admin`,
+        target_role: 'INVENTORY_MANAGER',
+        target_hospital_id: chosenHospitalId,
+        target_hospital_name: chosenHospitalName,
+        requested_units: reqQty,
+        message: msg3,
+        timestamp: ts3,
+      });
+
+      await pushWorkflowAlert({
+        severity: reqObj.priority === 'EMERGENCY' ? 'CRITICAL' : 'INFO',
+        type: 'WF_TO_INVENTORY_MANAGER',
+        entityId: reqObj.id,
+        hospitalId: chosenHospitalId,
+        targetRole: 'INVENTORY_MANAGER',
+        title: `Inventory Check Assigned: ${reqQty} Units ${bg} ${comp}`,
+        message: `Hospital Admin at ${chosenHospitalName} requests immediate stock check for ${reqObj.id} (${requesterHospName}, Priority: ${reqObj.priority}).`,
+      });
+
+      await logAudit('WORKFLOW_HOSPITAL_FORWARDED', 'REQUEST', reqObj.id, {
+        step: 3,
+        hospital_id: chosenHospitalId,
+      }, currentUser.id || 'U004');
+    }
+
+    // STEP 4 & 5: Inventory Manager checks blood_inventory -> Reserve/Transfer or Report Not Available -> Notify Request Manager
+    if (runStep4) {
+      const freshInv = runStep2 ? invList : await loadLiveInventory();
+      const hospitalMatches = freshInv
+        .filter((u: any) =>
+          u.hospital_id === chosenHospitalId &&
+          u.status === 'AVAILABLE' &&
+          u.blood_group === bg &&
+          u.component === comp &&
+          new Date(u.expiry_date).getTime() > Date.now()
+        )
+        .sort((a: any, b: any) => new Date(a.expiry_date).getTime() - new Date(b.expiry_date).getTime());
+
+      const totalHospitalAvailable = hospitalMatches.reduce((sum: number, u: any) => sum + (u.available_quantity || 0), 0);
+      const bestBatch = hospitalMatches.find((u: any) => (u.available_quantity || 0) >= reqQty) || hospitalMatches[0];
+
+      const isAvailable =
+        optionsArg?.forceAvailability === 'NOT_AVAILABLE'
+          ? false
+          : optionsArg?.forceAvailability === 'AVAILABLE'
+          ? Boolean(bestBatch && (bestBatch.available_quantity || 0) > 0)
+          : Boolean(bestBatch && (bestBatch.available_quantity || 0) >= reqQty);
+
+      const ts4 = new Date().toISOString();
+
+      if (isAvailable && bestBatch) {
+        const allocatedQty = Math.min(reqQty, bestBatch.available_quantity || reqQty);
+        const holdId = 'HOLD_' + Date.now().toString().slice(-6);
+        const transferId = 'TRF' + Date.now().toString().slice(-6);
+        const expiresAt = new Date(Date.now() + 30 * 60000).toISOString();
+
+        // Persist 2PL Hold (fulfilled immediately upon dispatch) + In-Transit Dispatch so check_quantities_valid is preserved
+        if (sb) {
+          try {
+            await sb.from('inventory_holds').insert([{
+              id: holdId,
+              request_id: reqObj.id,
+              inventory_id: bestBatch.id,
+              quantity: allocatedQty,
+              expires_at: expiresAt,
+              status: 'FULFILLED',
+              created_at: ts4,
+            }]);
+
+            await sb.from('blood_inventory').update({
+              quantity_in_transit: (bestBatch.quantity_in_transit || 0) + allocatedQty,
+              updated_at: ts4,
+            }).eq('id', bestBatch.id);
+
+            await sb.from('transfers').insert([{
+              id: transferId,
+              request_id: reqObj.id,
+              source_hospital_id: chosenHospitalId,
+              destination_hospital_id: requesterHospId,
+              inventory_id: bestBatch.id,
+              quantity: allocatedQty,
+              priority: reqObj.priority,
+              status: 'IN_TRANSIT',
+              dispatched_at: ts4,
+              created_at: ts4,
+              updated_at: ts4,
+            }]);
+
+            await sb.from('inventory_movements').insert([
+              {
+                id: 'MOV_H_' + Date.now(),
+                inventory_id: bestBatch.id,
+                movement_type: 'HOLD',
+                quantity_change: 0,
+                reference_id: holdId,
+                performed_by: currentUser.id || 'U001',
+                notes: `Auto-verified hold of ${allocatedQty}u ${bg} ${comp} for ${reqObj.id}`,
+                created_at: ts4,
+              },
+              {
+                id: 'MOV_T_' + (Date.now() + 1),
+                inventory_id: bestBatch.id,
+                movement_type: 'TRANSFER_OUT',
+                quantity_change: -allocatedQty,
+                reference_id: transferId,
+                performed_by: currentUser.id || 'U001',
+                notes: `Auto-dispatched ${allocatedQty}u ${bg} ${comp} from ${chosenHospitalName} to ${requesterHospName}`,
+                created_at: ts4,
+              },
+            ]);
+          } catch (e) {
+            console.warn('[Supabase Automated Hold/Transfer Error]:', e);
+          }
+        }
+
+        // Sync mockStore inventory & transfer
+        const localInv = mockStore.inventory.find(i => i.id === bestBatch.id);
+        if (localInv) {
+          localInv.quantity_in_transit = (localInv.quantity_in_transit || 0) + allocatedQty;
+          localInv.available_quantity = Math.max(0, localInv.quantity_total - (localInv.quantity_held || 0) - (localInv.quantity_in_transit || 0));
+        }
+        mockStore.transfers.unshift({
+          id: transferId,
+          request_id: reqObj.id,
+          source_hospital_id: chosenHospitalId,
+          source_hospital_name: chosenHospitalName,
+          destination_hospital_id: requesterHospId,
+          destination_hospital_name: requesterHospName,
+          inventory_id: bestBatch.id,
+          blood_group: bg,
+          component: comp,
+          quantity: allocatedQty,
+          priority: reqObj.priority,
+          status: 'IN_TRANSIT',
+          dispatched_at: ts4,
+          created_at: ts4,
+        });
+
+        finalStatus = 'IN_PROGRESS';
+
+        addedEntries.push({
+          step: 4,
+          stage: 'CONFIRMED_AVAILABLE',
+          actor_role: 'INVENTORY_MANAGER',
+          actor_name: `${chosenHospitalName} Inventory Manager`,
+          target_role: 'REQUEST_MANAGER',
+          target_hospital_id: chosenHospitalId,
+          target_hospital_name: chosenHospitalName,
+          availability_result: 'AVAILABLE',
+          available_units_found: totalHospitalAvailable,
+          requested_units: reqQty,
+          hold_id: holdId,
+          transfer_id: transferId,
+          inventory_id: bestBatch.id,
+          message: `Inventory Manager verified ${totalHospitalAvailable} units available (${allocatedQty} units reserved from batch ${bestBatch.id}). Hold ${holdId} & Transfer ${transferId} created.`,
+          timestamp: ts4,
+        });
+
+        addedEntries.push({
+          step: 5,
+          stage: 'CONFIRMED_AVAILABLE',
+          actor_role: 'SYSTEM',
+          actor_name: 'Notification Dispatcher',
+          target_role: 'REQUEST_MANAGER',
+          target_hospital_id: requesterHospId,
+          target_hospital_name: requesterHospName,
+          availability_result: 'AVAILABLE',
+          available_units_found: totalHospitalAvailable,
+          requested_units: reqQty,
+          hold_id: holdId,
+          transfer_id: transferId,
+          inventory_id: bestBatch.id,
+          message: `Request Manager at ${requesterHospName} notified: BLOOD AVAILABLE (${allocatedQty}u ${bg} ${comp} in transit via ${transferId} from ${chosenHospitalName}).`,
+          timestamp: new Date(Date.now() + 50).toISOString(),
+        });
+
+        await pushWorkflowAlert({
+          severity: 'INFO',
+          type: 'WF_RESULT_AVAILABLE',
+          entityId: reqObj.id,
+          hospitalId: requesterHospId,
+          targetRole: 'REQUEST_MANAGER',
+          title: `BLOOD AVAILABLE: ${allocatedQty}u ${bg} ${comp} Dispatched`,
+          message: `${chosenHospitalName} Inventory Manager confirmed stock for ${reqObj.id}! Hold ${holdId} placed on batch ${bestBatch.id} and Transfer ${transferId} is now IN_TRANSIT to ${requesterHospName}.`,
+        });
+
+        await logAudit('WORKFLOW_STOCK_AVAILABLE_NOTIFIED', 'REQUEST', reqObj.id, {
+          step: 4,
+          availability: 'AVAILABLE',
+          hospital_id: chosenHospitalId,
+          inventory_id: bestBatch.id,
+          hold_id: holdId,
+          transfer_id: transferId,
+        }, currentUser.id || 'U001');
+      } else {
+        // NOT AVAILABLE path
+        finalStatus = 'RETURNED_FOR_REVIEW';
+
+        addedEntries.push({
+          step: 4,
+          stage: 'UNAVAILABLE_AT_HOSPITAL',
+          actor_role: 'INVENTORY_MANAGER',
+          actor_name: `${chosenHospitalName} Inventory Manager`,
+          target_role: 'REQUEST_MANAGER',
+          target_hospital_id: chosenHospitalId,
+          target_hospital_name: chosenHospitalName,
+          availability_result: 'NOT_AVAILABLE',
+          available_units_found: totalHospitalAvailable,
+          requested_units: reqQty,
+          message: `Inventory Manager checked ${chosenHospitalName}: NOT AVAILABLE (${totalHospitalAvailable} usable ${bg} ${comp} units vs ${reqQty} required).`,
+          timestamp: ts4,
+        });
+
+        addedEntries.push({
+          step: 5,
+          stage: 'UNAVAILABLE_AT_HOSPITAL',
+          actor_role: 'SYSTEM',
+          actor_name: 'Notification Dispatcher',
+          target_role: 'REQUEST_MANAGER',
+          target_hospital_id: requesterHospId,
+          target_hospital_name: requesterHospName,
+          availability_result: 'NOT_AVAILABLE',
+          available_units_found: totalHospitalAvailable,
+          requested_units: reqQty,
+          message: `Request Manager at ${requesterHospName} notified: BLOOD NOT AVAILABLE at ${chosenHospitalName} (${totalHospitalAvailable}/${reqQty} units). Central System Admin alerted for re-routing.`,
+          timestamp: new Date(Date.now() + 50).toISOString(),
+        });
+
+        await pushWorkflowAlert({
+          severity: 'CRITICAL',
+          type: 'WF_RESULT_UNAVAILABLE',
+          entityId: reqObj.id,
+          hospitalId: requesterHospId,
+          targetRole: 'REQUEST_MANAGER',
+          title: `BLOOD NOT AVAILABLE: ${reqQty}u ${bg} ${comp} (${chosenHospitalName})`,
+          message: `${chosenHospitalName} Inventory Manager reported insufficient stock for ${reqObj.id} (${totalHospitalAvailable} available vs ${reqQty} required). Central Admin alerted for re-routing.`,
+        });
+
+        await pushWorkflowAlert({
+          severity: 'WARNING',
+          type: 'WF_ESCALATION_UNAVAILABLE',
+          entityId: reqObj.id,
+          hospitalId: chosenHospitalId,
+          targetRole: 'SYSTEM_ADMIN',
+          title: `Re-Routing Needed: ${reqObj.id} Unavailable at ${chosenHospitalName}`,
+          message: `${chosenHospitalName} has only ${totalHospitalAvailable}/${reqQty} units of ${bg} ${comp}. Please re-route to an alternate partner hospital.`,
+        });
+
+        await logAudit('WORKFLOW_STOCK_UNAVAILABLE_NOTIFIED', 'REQUEST', reqObj.id, {
+          step: 4,
+          availability: 'NOT_AVAILABLE',
+          hospital_id: chosenHospitalId,
+          available_units_found: totalHospitalAvailable,
+          requested_units: reqQty,
+        }, currentUser.id || 'U001');
+      }
+    }
+
+    await persistWorkflowRequestUpdate(reqObj, finalStatus, addedEntries);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bloodbank-workflow-updated', { detail: { requestId: reqObj.id } }));
+    }
+    return reqObj;
+  };
+
   // --------------------------------------------------------------------------
   // 1. AUTHENTICATION & SESSIONS
   // --------------------------------------------------------------------------
@@ -117,6 +588,20 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
         }
 
         if (userRow) {
+          // Ensure demo Sneha Joshi stays aligned with KLE Hospital (H001) so Hospital Admin + Inventory Manager share the primary node
+          const mockDef = MOCK_USERS.find(u => u.email.toLowerCase() === email);
+          if (mockDef && userRow.id === 'U004' && userRow.hospital_id !== mockDef.hospital_id) {
+            userRow.hospital_id = mockDef.hospital_id;
+            userRow.name = mockDef.name;
+            try {
+              await sb.from('users').update({
+                hospital_id: mockDef.hospital_id,
+                name: mockDef.name,
+                updated_at: new Date().toISOString(),
+              }).eq('id', userRow.id);
+            } catch {}
+          }
+
           // 1. Update user updated_at in Supabase
           try {
             await sb.from('users').update({ updated_at: new Date().toISOString() }).eq('id', userRow.id);
@@ -589,6 +1074,47 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
   // 5. REQUESTS (Engine 2: OS Priority Preemption & MLFQ Scheduler)
   // --------------------------------------------------------------------------
   if (endpoint.startsWith('/requests')) {
+    // 5a-wf. Automated/Manual Multi-Role Workflow Progression: POST /requests/:id/workflow
+    if (options.method === 'POST' && endpoint.includes('/workflow')) {
+      const reqId = endpoint.split('/')[2];
+      const data = options.body ? JSON.parse(options.body as string) : {};
+      let targetReq: any = mockStore.requests.find(r => r.id === reqId);
+
+      if (sb) {
+        try {
+          const { data: sbReq } = await sb.from('blood_requests').select('*').eq('id', reqId).maybeSingle();
+          if (sbReq) {
+            let parsedItems = Array.isArray(sbReq.items) ? sbReq.items : [];
+            if (typeof sbReq.items === 'string') {
+              try { parsedItems = JSON.parse(sbReq.items); } catch {}
+            }
+            targetReq = {
+              ...sbReq,
+              requesting_hospital_name: mockStore.hospitals.find(h => h.id === sbReq.requesting_hospital_id)?.name || 'Hospital',
+              items: parsedItems,
+              status_history: Array.isArray(sbReq.status_history) ? sbReq.status_history : [],
+            };
+          }
+        } catch {}
+      }
+
+      if (!targetReq) {
+        throw new Error(`Request ${reqId} not found`);
+      }
+
+      const updatedReq = await executeWorkflowTransition(
+        targetReq,
+        data.action || 'RUN_ALL_REMAINING',
+        {
+          targetHospitalId: data.target_hospital_id,
+          forceAvailability: data.force_availability,
+          actorName: currentUser.name,
+        }
+      );
+
+      return updatedReq as unknown as T;
+    }
+
     // 5a. Update status: POST /requests/:id/status
     if (options.method === 'POST' && endpoint.includes('/status')) {
       const id = endpoint.split('/')[2];
@@ -626,8 +1152,38 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
       const hospitalName = mockStore.hospitals.find(h => h.id === targetHospitalId)?.name || 'District Hospital';
       const reqPriority = data.priority || 'URGENT';
       const baseScore = reqPriority === 'EMERGENCY' ? 100 : reqPriority === 'URGENT' ? 50 : 10;
+      const nowIso = new Date().toISOString();
 
-      const newReq = {
+      const parsedItems = (data.items && data.items.length > 0) ? data.items.map((it: any, i: number) => ({
+        id: 'ITEM' + Date.now() + i,
+        blood_group: it.blood_group || 'O+',
+        component: it.component || 'RBC',
+        quantity: Number(it.quantity) || 2,
+      })) : [{
+        id: 'ITEM' + Date.now(),
+        blood_group: data.blood_group || 'O+',
+        component: data.component || 'RBC',
+        quantity: Number(data.quantity) || 2,
+      }];
+
+      const primaryBg = parsedItems[0]?.blood_group || 'O+';
+      const primaryComp = parsedItems[0]?.component || 'RBC';
+      const primaryQty = Number(parsedItems[0]?.quantity) || 2;
+
+      const step1Entry: WorkflowHistoryEntry = {
+        step: 1,
+        stage: 'PENDING_ADMIN_ROUTING',
+        actor_role: 'REQUEST_MANAGER',
+        actor_name: currentUser.name || 'Priya Shah (Request Manager)',
+        target_role: 'SYSTEM_ADMIN',
+        target_hospital_id: targetHospitalId,
+        target_hospital_name: hospitalName,
+        requested_units: primaryQty,
+        message: `${currentUser.name || 'Request Manager'} at ${hospitalName} submitted request for ${primaryQty} units of ${primaryBg} ${primaryComp} (${reqPriority}). Sent to Central System Admin.`,
+        timestamp: nowIso,
+      };
+
+      const newReq: any = {
         id: 'REQ' + Date.now().toString().slice(-6),
         requesting_hospital_id: targetHospitalId,
         requesting_hospital_name: hospitalName,
@@ -639,24 +1195,15 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
         preempted_count: 0,
         compensation_boost: 0,
         effective_score: baseScore,
-        items: (data.items && data.items.length > 0) ? data.items.map((it: any, i: number) => ({
-          id: 'ITEM' + Date.now() + i,
-          blood_group: it.blood_group || 'O+',
-          component: it.component || 'RBC',
-          quantity: Number(it.quantity) || 2,
-        })) : [{
-          id: 'ITEM' + Date.now(),
-          blood_group: data.blood_group || 'O+',
-          component: data.component || 'RBC',
-          quantity: Number(data.quantity) || 2,
-        }],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        items: parsedItems,
+        status_history: [step1Entry],
+        created_at: nowIso,
+        updated_at: nowIso,
       };
 
       if (sb) {
         try {
-          // 1. Insert directly into blood_requests (stores items directly in JSONB column!)
+          // 1. Insert directly into blood_requests (stores items & status_history in JSONB columns)
           await sb.from('blood_requests').insert([{
             id: newReq.id,
             requesting_hospital_id: newReq.requesting_hospital_id,
@@ -669,7 +1216,7 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
             compensation_boost: 0,
             items: newReq.items,
             matches: [],
-            status_history: [{ status: 'PENDING', timestamp: new Date().toISOString(), by: currentUser.id || 'U002' }],
+            status_history: newReq.status_history,
             created_by: currentUser.id || 'U002',
             created_at: newReq.created_at,
             updated_at: newReq.updated_at,
@@ -688,28 +1235,31 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
             },
             currentUser.id || 'U002'
           );
-
-          // 3. If EMERGENCY, insert alert into alerts table
-          if (newReq.priority === 'EMERGENCY') {
-            await sb.from('alerts').insert([{
-              id: 'ALT_' + Date.now(),
-              severity: 'CRITICAL',
-              type: 'EMERGENCY_REQUEST',
-              entity_id: newReq.id,
-              hospital_id: newReq.requesting_hospital_id,
-              title: `EMERGENCY Demand: ${newReq.items[0]?.blood_group || 'O+'}`,
-              message: `${newReq.requesting_hospital_name} issued an EMERGENCY blood request for ${newReq.items[0]?.quantity || 2} units. OS MLFQ priority boost active.`,
-              is_acknowledged: false,
-              created_at: new Date().toISOString(),
-            }]);
-          }
         } catch (e) {
           console.warn('[Supabase Insert Request Error]', e);
         }
       }
 
+      // 3. Notify Central System Admin immediately
+      await pushWorkflowAlert({
+        severity: reqPriority === 'EMERGENCY' ? 'CRITICAL' : 'WARNING',
+        type: 'WF_TO_SYSTEM_ADMIN',
+        entityId: newReq.id,
+        hospitalId: targetHospitalId,
+        targetRole: 'SYSTEM_ADMIN',
+        title: `New Blood Request (${reqPriority}): ${primaryQty}u ${primaryBg} ${primaryComp}`,
+        message: `${hospitalName} (${currentUser.name || 'Request Manager'}) requested ${primaryQty} units of ${primaryBg} ${primaryComp}. Ready for Central Admin routing.`,
+      });
+
       mockStore.requests.unshift(newReq);
       mockStore.saveUserState();
+
+      // 4. If Auto-Pilot is enabled (default), execute Steps 2 -> 3 -> 4 -> 5 automatically!
+      const autoPilot = data.auto_pilot !== undefined ? Boolean(data.auto_pilot) : getWorkflowAutoPilot();
+      if (autoPilot) {
+        await executeWorkflowTransition(newReq, 'RUN_ALL_REMAINING');
+      }
+
       return newReq as unknown as T;
     }
 
@@ -879,6 +1429,7 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
             ...r,
             requesting_hospital_name: mockStore.hospitals.find(h => h.id === r.requesting_hospital_id)?.name || 'Hospital',
             items: Array.isArray(r.items) ? r.items : (typeof r.items === 'string' ? JSON.parse(r.items) : []),
+            status_history: Array.isArray(r.status_history) ? r.status_history : (typeof r.status_history === 'string' ? JSON.parse(r.status_history) : []),
             effective_score: (r.priority === 'EMERGENCY' ? 100 : r.priority === 'URGENT' ? 50 : 10) + (r.aging_points || 0) + (r.compensation_boost || 0),
           })) as unknown as T;
         }
@@ -1201,7 +1752,13 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
     if (sb) {
       try {
         const { data: aData } = await sb.from('alerts').select('*').order('created_at', { ascending: false });
-        if (aData && aData.length > 0) return aData as unknown as T;
+        if (aData && aData.length > 0) {
+          const sbIds = new Set(aData.map((a: any) => a.id));
+          const nonDupLocal = mockStore.alerts.filter(a => !sbIds.has(a.id));
+          return [...nonDupLocal, ...aData].sort(
+            (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          ) as unknown as T;
+        }
       } catch {}
     }
     return mockStore.alerts as unknown as T;
@@ -1378,6 +1935,14 @@ export const api = {
   getRequests: () => request<any[]>('/requests'),
   getRequestById: (id: string) => request<any>(`/requests/${id}`),
   createRequest: (data: any) => request<any>('/requests', { method: 'POST', body: JSON.stringify(data) }),
+  advanceRequestWorkflow: (
+    id: string,
+    payload: {
+      action: 'ROUTE_TO_HOSPITAL_ADMIN' | 'FORWARD_TO_INVENTORY' | 'CHECK_INVENTORY' | 'RUN_ALL_REMAINING';
+      target_hospital_id?: string;
+      force_availability?: 'AVAILABLE' | 'NOT_AVAILABLE';
+    }
+  ) => request<any>(`/requests/${id}/workflow`, { method: 'POST', body: JSON.stringify(payload) }),
   updateRequestStatus: (id: string, status: string, notes?: string) =>
     request<any>(`/requests/${id}/status`, { method: 'POST', body: JSON.stringify({ status, notes }) }),
   getRequestMatches: (id: string) => request<any[]>(`/requests/${id}/matches`),

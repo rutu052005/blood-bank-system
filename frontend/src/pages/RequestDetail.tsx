@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api.js';
-import { BloodRequest, MatchExplanation } from '../types/index.js';
+import { BloodRequest, Hospital, MatchExplanation } from '../types/index.js';
 import { PriorityBadge } from '../components/PriorityBadge.js';
 import { TimelineVisualizer } from '../components/TimelineVisualizer.js';
+import { WorkflowPipelineTracker } from '../components/WorkflowPipelineTracker.js';
 import { MatchDisclaimer } from '../components/MatchDisclaimer.js';
 import { useAuth } from '../context/AuthContext.js';
 import { ArrowLeft, CheckCircle, XCircle, RotateCcw, Truck, ShieldAlert, Lock, CheckCircle2 } from 'lucide-react';
@@ -11,13 +12,15 @@ import { ArrowLeft, CheckCircle, XCircle, RotateCcw, Truck, ShieldAlert, Lock, C
 export const RequestDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { hasRole } = useAuth();
+  const { hasRole, user } = useAuth();
   const [request, setRequest] = useState<BloodRequest | null>(null);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [matches, setMatches] = useState<MatchExplanation[]>([]);
   const [actionNotes, setActionNotes] = useState('');
   const [showConfirmModal, setShowConfirmModal] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [holdingId, setHoldingId] = useState<string | null>(null);
+  const [workflowBusy, setWorkflowBusy] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const fetchRequestDetail = () => {
@@ -55,7 +58,29 @@ export const RequestDetail: React.FC = () => {
 
   useEffect(() => {
     fetchRequestDetail();
+    api.getHospitals().then(h => { if (Array.isArray(h)) setHospitals(h); }).catch(() => {});
+    const onWorkflowUpdate = () => fetchRequestDetail();
+    window.addEventListener('bloodbank-workflow-updated', onWorkflowUpdate);
+    return () => window.removeEventListener('bloodbank-workflow-updated', onWorkflowUpdate);
   }, [id]);
+
+  const handleWorkflowStep = async (
+    action: 'ROUTE_TO_HOSPITAL_ADMIN' | 'FORWARD_TO_INVENTORY' | 'CHECK_INVENTORY' | 'RUN_ALL_REMAINING',
+    options?: { target_hospital_id?: string; force_availability?: 'AVAILABLE' | 'NOT_AVAILABLE' }
+  ) => {
+    if (!id) return;
+    try {
+      setWorkflowBusy(true);
+      await api.advanceRequestWorkflow(id, { action, ...options });
+      setToastMessage('Workflow updated and real-time notification sent across Supabase.');
+      setTimeout(() => setToastMessage(null), 5000);
+      fetchRequestDetail();
+    } catch (err: any) {
+      alert(err.message || 'Workflow step failed');
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
 
   const handleUpdateStatus = async (targetStatus: string) => {
     if (!id) return;
@@ -169,6 +194,15 @@ export const RequestDetail: React.FC = () => {
           <span>{toastMessage}</span>
         </div>
       )}
+
+      {/* 5-Step Role-Based Automated Workflow Pipeline */}
+      <WorkflowPipelineTracker
+        request={request}
+        user={user}
+        hospitals={hospitals}
+        onTriggerStep={handleWorkflowStep}
+        busy={workflowBusy}
+      />
 
       {/* State Machine Timeline */}
       <TimelineVisualizer requestStatus={request.status} />

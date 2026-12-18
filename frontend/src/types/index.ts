@@ -8,6 +8,30 @@ export type TransferStatus = 'INITIATED' | 'APPROVED' | 'IN_TRANSIT' | 'RECEIVED
 export type AlertSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 export type ExpiryTier = 'VALID' | 'NEAR_EXPIRY' | 'CRITICAL' | 'EXPIRED';
 export type UserRole = 'SYSTEM_ADMIN' | 'HOSPITAL_ADMIN' | 'INVENTORY_MANAGER' | 'REQUEST_MANAGER';
+export type WorkflowStage =
+  | 'PENDING_ADMIN_ROUTING'
+  | 'SENT_TO_HOSPITAL_ADMIN'
+  | 'PENDING_INVENTORY_CHECK'
+  | 'CONFIRMED_AVAILABLE'
+  | 'UNAVAILABLE_AT_HOSPITAL';
+
+export interface WorkflowHistoryEntry {
+  step: number;
+  stage: WorkflowStage;
+  actor_role: UserRole | 'SYSTEM';
+  actor_name: string;
+  target_role?: UserRole;
+  target_hospital_id?: string;
+  target_hospital_name?: string;
+  availability_result?: 'AVAILABLE' | 'NOT_AVAILABLE';
+  available_units_found?: number;
+  requested_units?: number;
+  hold_id?: string;
+  transfer_id?: string;
+  inventory_id?: string;
+  message: string;
+  timestamp: string;
+}
 
 export interface User {
   id: string;
@@ -81,7 +105,7 @@ export interface BloodRequest {
   effective_score?: number;
   items: RequestItem[];
   matches?: any[];
-  status_history?: any[];
+  status_history?: WorkflowHistoryEntry[];
   created_by?: string;
   created_at: string;
   updated_at: string;
@@ -117,6 +141,8 @@ export interface Alert {
   acknowledged_by?: string;
   acknowledged_at?: string;
   escalation_level: number;
+  channel?: string;
+  delivery_status?: 'PENDING' | 'SENT' | 'FAILED';
   created_at: string;
 }
 

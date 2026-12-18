@@ -16,12 +16,16 @@ export const MOCK_HOSPITALS: Hospital[] = [
 ];
 
 export const MOCK_USERS: User[] = [
-  { id: 'U006', name: 'Demo Admin', email: 'admin@demo.local', role: 'SYSTEM_ADMIN', hospital_id: 'H001', hospital_name: 'KLE Hospital', status: 'ACTIVE' },
+  { id: 'U006', name: 'Dr. Suresh Admin', email: 'admin@demo.local', role: 'SYSTEM_ADMIN', hospital_id: 'H001', hospital_name: 'KLE Hospital', status: 'ACTIVE' },
+  { id: 'U004', name: 'Dr. Sneha Joshi', email: 'sneha@demo.local', role: 'HOSPITAL_ADMIN', hospital_id: 'H001', hospital_name: 'KLE Hospital', status: 'ACTIVE' },
   { id: 'U001', name: 'Anil Kumar', email: 'anil@demo.local', role: 'INVENTORY_MANAGER', hospital_id: 'H001', hospital_name: 'KLE Hospital', status: 'ACTIVE' },
   { id: 'U002', name: 'Priya Shah', email: 'priya@demo.local', role: 'REQUEST_MANAGER', hospital_id: 'H002', hospital_name: 'District Hospital', status: 'ACTIVE' },
-  { id: 'U004', name: 'Sneha Joshi', email: 'sneha@demo.local', role: 'HOSPITAL_ADMIN', hospital_id: 'H004', hospital_name: 'Sahyadri Medical Center', status: 'ACTIVE' },
   { id: 'U003', name: 'Rahul Patil', email: 'rahul@demo.local', role: 'INVENTORY_MANAGER', hospital_id: 'H003', hospital_name: 'City Care Hospital', status: 'ACTIVE' },
+  { id: 'U007', name: 'Dr. Deepak Rao', email: 'deepak@demo.local', role: 'HOSPITAL_ADMIN', hospital_id: 'H003', hospital_name: 'City Care Hospital', status: 'ACTIVE' },
+  { id: 'U008', name: 'Dr. Kavita Nair', email: 'kavita@demo.local', role: 'HOSPITAL_ADMIN', hospital_id: 'H004', hospital_name: 'Sahyadri Medical Center', status: 'ACTIVE' },
+  { id: 'U009', name: 'Vikram Desai', email: 'vikram@demo.local', role: 'INVENTORY_MANAGER', hospital_id: 'H004', hospital_name: 'Sahyadri Medical Center', status: 'ACTIVE' },
   { id: 'U005', name: 'Meera Rao', email: 'meera@demo.local', role: 'INVENTORY_MANAGER', hospital_id: 'H005', hospital_name: 'Shree Hospital', status: 'ACTIVE' },
+  { id: 'U010', name: 'Dr. Arjun Verma', email: 'arjun@demo.local', role: 'HOSPITAL_ADMIN', hospital_id: 'H005', hospital_name: 'Shree Hospital', status: 'ACTIVE' },
 ];
 
 export const MOCK_INVENTORY: BloodUnit[] = [

@@ -6,6 +6,7 @@ import { api } from '../services/api.js';
 import { Alert } from '../types/index.js';
 import { Link } from 'react-router-dom';
 import { SupabaseSyncModal } from './SupabaseSyncModal.js';
+import { isAlertForCurrentUser, isWorkflowAlert } from '../utils/workflowNotifications.js';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
@@ -17,16 +18,26 @@ export const Navbar: React.FC = () => {
     const fetchAlerts = () => {
       api.getAlerts()
         .then(alerts => {
-          const unackCritical = alerts.filter((a: Alert) => a.severity === 'CRITICAL' && !a.is_acknowledged);
-          setCriticalCount(unackCritical.length);
+          const unreadForMe = (Array.isArray(alerts) ? alerts : []).filter(
+            (a: Alert) =>
+              !a.is_acknowledged &&
+              isAlertForCurrentUser(a, user) &&
+              (a.severity === 'CRITICAL' || isWorkflowAlert(a))
+          );
+          setCriticalCount(unreadForMe.length);
         })
         .catch(() => {});
     };
 
     fetchAlerts();
     const interval = setInterval(fetchAlerts, 5000);
-    return () => clearInterval(interval);
-  }, []);
+    const onUpdate = () => fetchAlerts();
+    window.addEventListener('bloodbank-workflow-updated', onUpdate);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('bloodbank-workflow-updated', onUpdate);
+    };
+  }, [user]);
 
   const formattedTime = new Date(simTime).toLocaleString('en-US', {
     month: 'short',

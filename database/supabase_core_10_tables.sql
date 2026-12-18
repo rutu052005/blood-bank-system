@@ -212,9 +212,13 @@ INSERT INTO users (id, name, email, password_hash, role, hospital_id, status) VA
 ('U001', 'Anil Kumar', 'anil@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'INVENTORY_MANAGER', 'H001', 'ACTIVE'),
 ('U002', 'Priya Shah', 'priya@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'REQUEST_MANAGER', 'H002', 'ACTIVE'),
 ('U003', 'Rahul Patil', 'rahul@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'INVENTORY_MANAGER', 'H003', 'ACTIVE'),
-('U004', 'Sneha Joshi', 'sneha@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'HOSPITAL_ADMIN', 'H004', 'ACTIVE'),
+('U004', 'Dr. Sneha Joshi', 'sneha@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'HOSPITAL_ADMIN', 'H001', 'ACTIVE'),
 ('U005', 'Meera Rao', 'meera@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'INVENTORY_MANAGER', 'H005', 'ACTIVE'),
-('U006', 'Dr. Suresh Admin', 'admin@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'SYSTEM_ADMIN', 'H001', 'ACTIVE')
+('U006', 'Dr. Suresh Admin', 'admin@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'SYSTEM_ADMIN', 'H001', 'ACTIVE'),
+('U007', 'Dr. Deepak Rao', 'deepak@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'HOSPITAL_ADMIN', 'H003', 'ACTIVE'),
+('U008', 'Dr. Kavita Nair', 'kavita@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'HOSPITAL_ADMIN', 'H004', 'ACTIVE'),
+('U009', 'Vikram Desai', 'vikram@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'INVENTORY_MANAGER', 'H004', 'ACTIVE'),
+('U010', 'Dr. Arjun Verma', 'arjun@demo.local', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'HOSPITAL_ADMIN', 'H005', 'ACTIVE')
 ON CONFLICT (id) DO UPDATE SET 
     name = EXCLUDED.name, 
     role = EXCLUDED.role, 

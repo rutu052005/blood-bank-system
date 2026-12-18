@@ -333,7 +333,7 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
 
   return (
     <div className="bg-[#090d16] border border-zinc-800 rounded-3xl p-6 shadow-2xl space-y-6">
-      
+
       {/* Visualizer Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-zinc-800/80">
         <div>
@@ -356,22 +356,20 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
         <div className="inline-flex rounded-xl bg-black/60 p-1 border border-zinc-800 self-start md:self-auto">
           <button
             onClick={() => setActiveSubMode('dijkstra')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
-              activeSubMode === 'dijkstra'
-                ? 'bg-emerald-500 text-black shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${activeSubMode === 'dijkstra'
+              ? 'bg-emerald-500 text-black shadow-md'
+              : 'text-zinc-400 hover:text-white'
+              }`}
           >
             <Compass className="w-4 h-4" />
             <span>1. Dijkstra Highway Pathfinder</span>
           </button>
           <button
             onClick={() => setActiveSubMode('minheap')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
-              activeSubMode === 'minheap'
-                ? 'bg-emerald-500 text-black shadow-md'
-                : 'text-zinc-400 hover:text-white'
-            }`}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${activeSubMode === 'minheap'
+              ? 'bg-emerald-500 text-black shadow-md'
+              : 'text-zinc-400 hover:text-white'
+              }`}
           >
             <Layers className="w-4 h-4" />
             <span>2. Binary Min-Heap FEFO Tree</span>
@@ -384,10 +382,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
       {/* ========================================================================= */}
       {activeSubMode === 'dijkstra' && (
         <div className="space-y-6">
-          
+
           {/* Controls Bar */}
           <div className="bg-black/40 p-4 rounded-2xl border border-zinc-800 flex flex-wrap items-center justify-between gap-4">
-            
+
             {/* Hospital Pickers */}
             <div className="flex flex-wrap items-center gap-3">
               <div>
@@ -423,11 +421,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setIsPlayingDijkstra(!isPlayingDijkstra)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-                  isPlayingDijkstra
-                    ? 'bg-amber-500 text-black'
-                    : 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20'
-                }`}
+                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${isPlayingDijkstra
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20'
+                  }`}
               >
                 {isPlayingDijkstra ? <Pause className="w-3.5 h-3.5 fill-black" /> : <Play className="w-3.5 h-3.5 fill-black" />}
                 <span>{isPlayingDijkstra ? 'Pause' : 'Auto Play'}</span>
@@ -467,10 +464,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
 
           {/* Interactive Graph Canvas + Side Trace Panel */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
+
             {/* SVG Visual Graph Map (2 Cols) */}
             <div className="lg:col-span-2 bg-black/70 rounded-2xl border border-zinc-800 p-4 relative overflow-hidden flex flex-col justify-between">
-              
+
               <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 mb-2">
                 <span className="flex items-center gap-1.5 text-emerald-400">
                   <Compass className="w-4 h-4" /> Belagavi Regional Highway Network Graph (V=5, E=8)
@@ -692,13 +689,12 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
                       return (
                         <div
                           key={h.id}
-                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono ${
-                            currentStep.currentNode === h.id
-                              ? 'bg-amber-950/60 border border-amber-500/50 text-amber-300'
-                              : isFin
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono ${currentStep.currentNode === h.id
+                            ? 'bg-amber-950/60 border border-amber-500/50 text-amber-300'
+                            : isFin
                               ? 'bg-zinc-900/80 text-emerald-300'
                               : 'bg-zinc-950 text-zinc-400'
-                          }`}
+                            }`}
                         >
                           <span className="font-bold">{h.id} ({h.name.split(' ')[0]})</span>
                           <span className="font-bold">
@@ -750,10 +746,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
       {/* ========================================================================= */}
       {activeSubMode === 'minheap' && (
         <div className="space-y-6">
-          
+
           {/* Controls Bar */}
           <div className="bg-black/40 p-4 rounded-2xl border border-zinc-800 flex flex-wrap items-center justify-between gap-4">
-            
+
             <div className="flex items-center gap-3">
               <span className="text-xs font-mono text-zinc-400">Simulate Timeline:</span>
               <button
@@ -796,10 +792,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
 
           {/* Binary Tree Visualizer + Live Heap State */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
+
             {/* Binary Tree Canvas (2 Cols) */}
             <div className="lg:col-span-2 bg-black/70 rounded-2xl border border-zinc-800 p-4 relative overflow-hidden flex flex-col justify-between">
-              
+
               <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 mb-2">
                 <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
                   <Layers className="w-4 h-4" /> Binary Min-Heap Priority Queue: Expiry Timestamp Ordering
@@ -995,11 +991,10 @@ export const MatchAndExpiryVisualizer: React.FC = () => {
                     {heapUnits.map((u, i) => (
                       <div
                         key={u.id}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono ${
-                          i === 0
-                            ? 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-bold'
-                            : 'bg-zinc-950 text-zinc-400'
-                        }`}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono ${i === 0
+                          ? 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-bold'
+                          : 'bg-zinc-950 text-zinc-400'
+                          }`}
                       >
                         <span>
                           [{i}] {u.id} ({u.blood_group})

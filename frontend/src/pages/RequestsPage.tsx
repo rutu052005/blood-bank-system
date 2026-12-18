@@ -4,12 +4,26 @@ import { BloodRequest } from '../types/index.js';
 import { useAuth } from '../context/AuthContext.js';
 import { PriorityBadge } from '../components/PriorityBadge.js';
 import { Link } from 'react-router-dom';
-import { FileSpreadsheet, Plus, Search, ChevronRight } from 'lucide-react';
+import { FileSpreadsheet, Plus, ChevronRight, Zap, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import {
+  getWorkflowAutoPilot,
+  setWorkflowAutoPilot,
+  getLatestWorkflowStage,
+  getWorkflowStageMeta,
+  getWorkflowHistory,
+} from '../utils/workflowNotifications.js';
 
 export const RequestsPage: React.FC = () => {
   const { hasRole, user } = useAuth();
   const [requests, setRequests] = useState<BloodRequest[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [autoPilot, setAutoPilotState] = useState<boolean>(getWorkflowAutoPilot());
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [workflowBanner, setWorkflowBanner] = useState<{
+    reqId: string;
+    available?: boolean;
+    text: string;
+  } | null>(null);
 
   const [newReq, setNewReq] = useState({
     requesting_hospital_id: user?.hospital_id || 'H002',
@@ -26,21 +40,53 @@ export const RequestsPage: React.FC = () => {
   useEffect(() => {
     fetchRequests();
     const interval = setInterval(fetchRequests, 5000);
-    return () => clearInterval(interval);
+    const onUpdate = () => fetchRequests();
+    window.addEventListener('bloodbank-workflow-updated', onUpdate);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('bloodbank-workflow-updated', onUpdate);
+    };
   }, []);
+
+  const toggleAutoPilot = () => {
+    const next = !autoPilot;
+    setAutoPilotState(next);
+    setWorkflowAutoPilot(next);
+  };
 
   const handleCreateRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitting(true);
     try {
-      await api.createRequest({
+      const created = await api.createRequest({
         requesting_hospital_id: newReq.requesting_hospital_id,
         priority: newReq.priority,
+        auto_pilot: autoPilot,
         items: [{ blood_group: newReq.blood_group, component: newReq.component, quantity: newReq.quantity }],
       });
       setShowCreateModal(false);
       fetchRequests();
+
+      const hist = getWorkflowHistory(created);
+      const lastEntry = hist[hist.length - 1];
+      if (autoPilot && lastEntry) {
+        const avail = lastEntry.availability_result === 'AVAILABLE';
+        setWorkflowBanner({
+          reqId: created.id,
+          available: avail,
+          text: lastEntry.message,
+        });
+      } else {
+        setWorkflowBanner({
+          reqId: created.id,
+          text: `Request ${created.id} submitted and routed to Central System Admin.`,
+        });
+      }
+      setTimeout(() => setWorkflowBanner(null), 9000);
     } catch (err: any) {
       alert(err.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -56,15 +102,69 @@ export const RequestsPage: React.FC = () => {
           </p>
         </div>
 
-        {hasRole('SYSTEM_ADMIN', 'REQUEST_MANAGER', 'HOSPITAL_ADMIN') && (
+        <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setShowCreateModal(true)}
-            className="bg-crimson-600 hover:bg-crimson-700 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md transition"
+            type="button"
+            onClick={toggleAutoPilot}
+            className={`px-3 py-2 rounded-xl text-xs font-mono font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+              autoPilot
+                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:bg-zinc-800'
+            }`}
+            title="Toggle between fully automated 5-step execution and manual role-by-role stepping"
           >
-            <Plus className="w-4 h-4" /> Issue Blood Request
+            <Zap className={`w-3.5 h-3.5 ${autoPilot ? 'text-emerald-400 fill-emerald-400' : 'text-zinc-400'}`} />
+            <span>{autoPilot ? 'Auto-Pilot: ON (Full Automated)' : 'Auto-Pilot: OFF (Manual Steps)'}</span>
           </button>
-        )}
+
+          {hasRole('SYSTEM_ADMIN', 'REQUEST_MANAGER', 'HOSPITAL_ADMIN') && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="bg-crimson-600 hover:bg-crimson-700 text-white px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Issue Blood Request
+            </button>
+          )}
+        </div>
       </div>
+
+      {workflowBanner && (
+        <div
+          className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            workflowBanner.available === true
+              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+              : workflowBanner.available === false
+              ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+              : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {workflowBanner.available === true ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : workflowBanner.available === false ? (
+              <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            ) : (
+              <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            )}
+            <div>
+              <div className="font-black uppercase tracking-wide text-[11px]">
+                {workflowBanner.available === true
+                  ? 'Automated Pipeline Complete: BLOOD AVAILABLE'
+                  : workflowBanner.available === false
+                  ? 'Automated Pipeline Complete: BLOOD NOT AVAILABLE'
+                  : 'Request Registered'}
+              </div>
+              <p className="mt-0.5 font-mono text-[11px] opacity-90">{workflowBanner.text}</p>
+            </div>
+          </div>
+          <Link
+            to={`/requests/${workflowBanner.reqId}`}
+            className="px-3 py-1.5 bg-white text-slate-900 font-extrabold rounded-lg text-xs shrink-0 hover:bg-slate-100 transition"
+          >
+            Inspect 5-Step Pipeline &rarr;
+          </Link>
+        </div>
+      )}
 
       {/* Requests Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -77,12 +177,15 @@ export const RequestsPage: React.FC = () => {
                 <th className="p-3">Priority</th>
                 <th className="p-3">Need</th>
                 <th className="p-3">Effective Score</th>
+                <th className="p-3">Workflow Stage</th>
                 <th className="p-3">Status</th>
                 <th className="p-3">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
-              {requests.map((req) => (
+              {requests.map((req) => {
+                const stageMeta = getWorkflowStageMeta(getLatestWorkflowStage(req));
+                return (
                 <tr key={req.id} className="hover:bg-slate-50 transition">
                   <td className="p-3 font-mono font-bold text-slate-900">{req.id}</td>
                   <td className="p-3 font-medium text-slate-700">{req.requesting_hospital_name}</td>
@@ -94,6 +197,11 @@ export const RequestsPage: React.FC = () => {
                   </td>
                   <td className="p-3 font-mono font-bold text-crimson-600">{req.effective_score}</td>
                   <td className="p-3">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border bg-slate-900 ${stageMeta.colorClass}`}>
+                      {stageMeta.label}
+                    </span>
+                  </td>
+                  <td className="p-3">
                     <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800">
                       {req.status}
                     </span>
@@ -104,7 +212,8 @@ export const RequestsPage: React.FC = () => {
                     </Link>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -192,9 +301,10 @@ export const RequestsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-extrabold bg-crimson-600 text-white hover:bg-crimson-700 rounded-lg shadow-md"
+                  disabled={submitting}
+                  className="px-4 py-1.5 text-xs font-extrabold bg-crimson-600 text-white hover:bg-crimson-700 rounded-lg shadow-md disabled:opacity-50"
                 >
-                  Submit Request
+                  {submitting ? 'Submitting & Routing...' : autoPilot ? 'Submit & Auto-Run Pipeline' : 'Submit Request'}
                 </button>
               </div>
             </form>

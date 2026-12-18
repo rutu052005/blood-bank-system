@@ -6,6 +6,13 @@ import { EngineWorkflowModal, EngineId } from '../components/EngineWorkflowModal
 import { MatchAndExpiryVisualizer } from '../components/MatchAndExpiryVisualizer.js';
 import { PrioritySchedulingVisualizer } from '../components/PrioritySchedulingVisualizer.js';
 import { DBMSTransactionVisualizer } from '../components/DBMSTransactionVisualizer.js';
+import { useAuth } from '../context/AuthContext.js';
+import {
+  getRoleDisplayLabel,
+  getWorkflowAutoPilot,
+  isAlertForCurrentUser,
+  isWorkflowAlert,
+} from '../utils/workflowNotifications.js';
 import { Link } from 'react-router-dom';
 import {
   BarChart,
@@ -36,9 +43,11 @@ import {
   ArrowRight,
   Zap,
   Flame,
+  Bell,
 } from 'lucide-react';
 
 export const Dashboard: React.FC = () => {
+  const { user } = useAuth();
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [inventory, setInventory] = useState<BloodUnit[]>([]);
   const [requests, setRequests] = useState<BloodRequest[]>([]);
@@ -136,7 +145,12 @@ export const Dashboard: React.FC = () => {
 
     fetchData();
     const interval = setInterval(fetchData, 5000);
-    return () => clearInterval(interval);
+    const onUpdate = () => fetchData();
+    window.addEventListener('bloodbank-workflow-updated', onUpdate);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('bloodbank-workflow-updated', onUpdate);
+    };
   }, []);
 
   if (loading) {
@@ -158,6 +172,10 @@ export const Dashboard: React.FC = () => {
   const nearExpiryCount = inventory.filter(i => i.tier === 'NEAR_EXPIRY').length;
   const criticalExpiryCount = inventory.filter(i => i.tier === 'CRITICAL').length;
   const unackCriticalAlerts = alerts.filter(a => a.severity === 'CRITICAL' && !a.is_acknowledged).length;
+  const myWorkflowAlerts = alerts.filter(
+    a => !a.is_acknowledged && isWorkflowAlert(a) && isAlertForCurrentUser(a, user)
+  );
+  const autoPilotActive = getWorkflowAutoPilot();
 
   // Chart Data Preparation
   const groupDataMap: Record<string, number> = {};
@@ -204,6 +222,52 @@ export const Dashboard: React.FC = () => {
           <Activity className="w-4 h-4 text-black" /> Open Operations Center
         </Link>
       </div>
+
+      {/* Role-Targeted Live Workflow Notification Strip */}
+      {user && (
+        <div className="bg-[#090d16] border border-emerald-500/30 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-black text-white">
+                  {user.name} — {getRoleDisplayLabel(user.role)} ({user.hospital_id})
+                </span>
+                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                  autoPilotActive
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                }`}>
+                  {autoPilotActive ? 'AUTO-PILOT WORKFLOW: ON' : 'STEP-BY-STEP MODE'}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                {myWorkflowAlerts.length > 0
+                  ? `${myWorkflowAlerts.length} unread workflow notification(s): Latest — "${myWorkflowAlerts[0].title}"`
+                  : 'Automated pipeline active: Request Manager → Central Admin → Hospital Admin → Inventory Manager → Request Manager.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/alerts"
+              className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 transition"
+            >
+              My Inbox ({myWorkflowAlerts.length})
+            </Link>
+            <Link
+              to="/requests"
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition flex items-center gap-1"
+            >
+              <span>Blood Requests</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
