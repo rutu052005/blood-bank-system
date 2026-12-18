@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { api } from '../services/api.js';
+import { api, getCachedApiData } from '../services/api.js';
 import {
   Database,
   Trash2,
@@ -115,12 +115,15 @@ export const DatabaseViewer: React.FC = () => {
   const [viewMode, setViewMode] = useState<'architecture' | 'records'>('architecture');
   const [activePillar, setActivePillar] = useState<PillarId>('acid');
 
-  // Supabase Data State
-  const [tables, setTables] = useState<any[]>([]);
+  // Supabase Data State (hydrated instantly from cache if present)
+  const cachedTablesRes = getCachedApiData<any>('/database/tables');
+  const [tables, setTables] = useState<any[]>(() => cachedTablesRes?.tables || []);
   const [selectedTable, setSelectedTable] = useState<string>('blood_inventory');
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedTablesRes?.tables?.length);
   const [tableSearch, setTableSearch] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const PAGE_SIZE = 25;
   const [copiedJson, setCopiedJson] = useState<boolean>(false);
   const [recordDisplayMode, setRecordDisplayMode] = useState<'grid' | 'json'>('grid');
 
@@ -661,6 +664,13 @@ export const DatabaseViewer: React.FC = () => {
       JSON.stringify(row).toLowerCase().includes(q)
     );
   }, [activeTableObj, tableSearch]);
+
+  const totalPages = Math.max(1, Math.ceil(activeTableRecords.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRecords = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return activeTableRecords.slice(start, start + PAGE_SIZE);
+  }, [activeTableRecords, safePage]);
 
   const copyTableJson = () => {
     if (!activeTableObj?.data) return;
@@ -1839,6 +1849,7 @@ export const DatabaseViewer: React.FC = () => {
                     onClick={() => {
                       setSelectedTable(t.name);
                       setTableSearch('');
+                      setPage(1);
                     }}
                     className={`px-3 py-2 rounded-xl font-bold transition whitespace-nowrap flex items-center gap-2 border cursor-pointer ${
                       isSelected
@@ -1936,7 +1947,7 @@ export const DatabaseViewer: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-800 text-zinc-300">
-                        {activeTableRecords.map((row: any, rIdx: number) => (
+                        {paginatedRecords.map((row: any, rIdx: number) => (
                           <tr key={rIdx} className="hover:bg-zinc-900/50 transition">
                             {Object.entries(row).map(([k, val]: [string, any], cIdx: number) => {
                               const isId = k === 'id';
@@ -1975,8 +1986,36 @@ export const DatabaseViewer: React.FC = () => {
               ) : (
                 /* Raw JSON View Mode */
                 <pre className="text-zinc-300 bg-black/80 p-4 rounded-xl border border-zinc-800 text-xs font-mono max-h-[500px] overflow-y-auto">
-                  {JSON.stringify(activeTableRecords, null, 2)}
+                  {JSON.stringify(paginatedRecords, null, 2)}
                 </pre>
+              )}
+
+              {/* Fast Pagination Bar */}
+              {activeTableRecords.length > PAGE_SIZE && (
+                <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80 text-xs font-mono text-zinc-400">
+                  <span>
+                    Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, activeTableRecords.length)} of {activeTableRecords.length} rows
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setPage(p => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                      className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg disabled:opacity-40 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="px-2 text-zinc-200 font-bold">
+                      Page {safePage} / {totalPages}
+                    </span>
+                    <button
+                      onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                      className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg disabled:opacity-40 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}

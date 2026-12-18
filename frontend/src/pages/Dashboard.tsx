@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../services/api.js';
+import { api, getCachedApiData } from '../services/api.js';
 import { BloodUnit, BloodRequest, Transfer, Alert, Hospital } from '../types/index.js';
 import { PriorityBadge } from '../components/PriorityBadge.js';
 import { EngineWorkflowModal, EngineId } from '../components/EngineWorkflowModal.js';
@@ -48,12 +48,12 @@ import {
 
 export const Dashboard: React.FC = () => {
   const { user } = useAuth();
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
-  const [inventory, setInventory] = useState<BloodUnit[]>([]);
-  const [requests, setRequests] = useState<BloodRequest[]>([]);
-  const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [hospitals, setHospitals] = useState<Hospital[]>(() => getCachedApiData<Hospital[]>('/hospitals') || []);
+  const [inventory, setInventory] = useState<BloodUnit[]>(() => getCachedApiData<BloodUnit[]>('/inventory') || []);
+  const [requests, setRequests] = useState<BloodRequest[]>(() => getCachedApiData<BloodRequest[]>('/requests') || []);
+  const [transfers, setTransfers] = useState<Transfer[]>(() => getCachedApiData<Transfer[]>('/transfers') || []);
+  const [alerts, setAlerts] = useState<Alert[]>(() => getCachedApiData<Alert[]>('/alerts') || []);
+  const [loading, setLoading] = useState<boolean>(() => !getCachedApiData('/inventory'));
   const [selectedEngine, setSelectedEngine] = useState<EngineId | null>(null);
   const [activeVisualEngine, setActiveVisualEngine] = useState<EngineId>('inventory-sync');
 
@@ -144,7 +144,7 @@ export const Dashboard: React.FC = () => {
     };
 
     fetchData();
-    const interval = setInterval(fetchData, 5000);
+    const interval = setInterval(fetchData, 20000);
     const onUpdate = () => fetchData();
     window.addEventListener('bloodbank-workflow-updated', onUpdate);
     return () => {
@@ -152,15 +152,6 @@ export const Dashboard: React.FC = () => {
       window.removeEventListener('bloodbank-workflow-updated', onUpdate);
     };
   }, []);
-
-  if (loading) {
-    return (
-      <div className="p-8 text-center text-emerald-400 font-mono text-xs flex flex-col items-center justify-center gap-2">
-        <div className="w-6 h-6 border-2 border-emerald-500/20 border-t-emerald-400 rounded-full animate-spin" />
-        <span>Querying Live Obsidian Grid...</span>
-      </div>
-    );
-  }
 
   // Calculated Statistics
   const availableUnitsTotal = inventory
@@ -210,6 +201,11 @@ export const Dashboard: React.FC = () => {
           <h1 className="text-xl font-extrabold text-white tracking-tight flex items-center gap-2">
             Executive Live Dashboard
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400" />
+            {loading && (
+              <span className="text-[10px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-full">
+                Syncing...
+              </span>
+            )}
           </h1>
           <p className="text-xs text-zinc-400">
             Real-time network statistics and live emergency resource coordination.

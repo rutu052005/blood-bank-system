@@ -19,15 +19,17 @@ const SimClockContext = createContext<SimClockContextType>({
   refreshClock: () => {},
 });
 
+const USE_EXPRESS_BACKEND = import.meta.env.VITE_USE_EXPRESS_BACKEND === 'true';
+
 export const SimClockProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [simTime, setSimTime] = useState<string>(new Date().toISOString());
   const [offsetHours, setOffsetHours] = useState<number>(0);
-  const [sseConnected, setSseConnected] = useState<boolean>(false);
+  const [sseConnected, setSseConnected] = useState<boolean>(!USE_EXPRESS_BACKEND);
 
   const fetchClock = () => {
     api.getEngineStatus()
       .then(res => {
-        if (res.clock) {
+        if (res?.clock) {
           setSimTime(res.clock.now);
           setOffsetHours(res.clock.offsetHours);
         }
@@ -38,45 +40,45 @@ export const SimClockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     fetchClock();
 
-    // Setup SSE listener
+    // Local 1-second lightweight display tick without network calls
+    const localTicker = setInterval(() => {
+      setSimTime(new Date(Date.now() + offsetHours * 3600000).toISOString());
+    }, 5000);
+
+    // Only open EventSource when explicitly connected to an Express SSE server
+    if (!USE_EXPRESS_BACKEND) {
+      return () => clearInterval(localTicker);
+    }
+
     const eventSource = new EventSource(`${API_BASE}/stream`);
-
-    eventSource.onopen = () => {
-      setSseConnected(true);
-    };
-
+    eventSource.onopen = () => setSseConnected(true);
     eventSource.addEventListener('clock.sync', (e: MessageEvent) => {
       try {
         const data = JSON.parse(e.data);
         setSimTime(data.now);
         setOffsetHours(data.offsetHours);
-      } catch (err) {}
+      } catch {}
     });
-
-    eventSource.addEventListener('inventory.changed', () => {
-      fetchClock();
-    });
-
-    eventSource.onerror = () => {
-      setSseConnected(false);
-    };
+    eventSource.addEventListener('inventory.changed', () => fetchClock());
+    eventSource.onerror = () => setSseConnected(false);
 
     return () => {
+      clearInterval(localTicker);
       eventSource.close();
     };
-  }, []);
+  }, [offsetHours]);
 
   const advanceTime = async (hours: number) => {
     const res = await api.advanceSimTime(hours);
-    if (res.clock) {
-      setSimTime(res.clock.current);
-      setOffsetHours(offsetHours + hours);
-    }
+    const nextOffset = res?.offsetHours ?? (offsetHours + hours);
+    setOffsetHours(nextOffset);
+    setSimTime(new Date(Date.now() + nextOffset * 3600000).toISOString());
   };
 
   const resetTime = async () => {
     await api.resetSim();
-    fetchClock();
+    setOffsetHours(0);
+    setSimTime(new Date().toISOString());
   };
 
   return (

@@ -4,6 +4,27 @@ import { getWorkflowAutoPilot } from '../utils/workflowNotifications.js';
 import { WorkflowHistoryEntry, WorkflowStage, UserRole } from '../types/index.js';
 
 export const API_BASE = (import.meta.env.VITE_API_URL ? `${import.meta.env.VITE_API_URL}/api` : '/api');
+const USE_EXPRESS_BACKEND = import.meta.env.VITE_USE_EXPRESS_BACKEND === 'true';
+
+// Fast in-memory cache + in-flight request deduplication for instantaneous UI transitions
+const apiCache = new Map<string, { data: any; ts: number }>();
+const inflightRequests = new Map<string, Promise<any>>();
+const CACHE_TTL_MS = 12000;
+
+export function getCachedApiData<T>(endpoint: string): T | null {
+  const entry = apiCache.get(endpoint);
+  return entry ? (entry.data as T) : null;
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    apiCache.clear();
+    return;
+  }
+  for (const key of Array.from(apiCache.keys())) {
+    if (key.startsWith(prefix)) apiCache.delete(key);
+  }
+}
 
 export function getToken(): string | null {
   return localStorage.getItem('token');
@@ -18,38 +39,86 @@ export function removeToken(): void {
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string>),
+  const method = (options.method || 'GET').toUpperCase();
+  const isRead = method === 'GET';
+
+  // Invalidate cached snapshots on any write mutation
+  if (!isRead) {
+    apiCache.clear();
+  }
+
+  // Deduplicate concurrent identical GET requests (e.g. Navbar + Dashboard fetching /alerts together)
+  if (isRead && inflightRequests.has(endpoint)) {
+    return inflightRequests.get(endpoint) as Promise<T>;
+  }
+
+  const execute = async (): Promise<T> => {
+    const sb = getSupabaseClient();
+    // Skip slow /api serverless cold-starts when live Supabase client is configured directly
+    if (sb && !USE_EXPRESS_BACKEND) {
+      const result = await handleMockFallback<T>(endpoint, options);
+      if (isRead) {
+        apiCache.set(endpoint, { data: result, ts: Date.now() });
+      }
+      return result;
+    }
+
+    const token = getToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string>),
+    };
+
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    try {
+      const response = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers,
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+
+      // If server returned non-OK, or returned HTML (static SPA index.html), use live Supabase direct sync
+      if (!response.ok || contentType.includes('text/html') || response.status === 405 || response.status === 404) {
+        const res = await handleMockFallback<T>(endpoint, options);
+        if (isRead) apiCache.set(endpoint, { data: res, ts: Date.now() });
+        return res;
+      }
+
+      const text = await response.text();
+      try {
+        const parsed = JSON.parse(text) as T;
+        if (isRead) apiCache.set(endpoint, { data: parsed, ts: Date.now() });
+        return parsed;
+      } catch {
+        const res = await handleMockFallback<T>(endpoint, options);
+        if (isRead) apiCache.set(endpoint, { data: res, ts: Date.now() });
+        return res;
+      }
+    } catch {
+      const res = await handleMockFallback<T>(endpoint, options);
+      if (isRead) apiCache.set(endpoint, { data: res, ts: Date.now() });
+      return res;
+    }
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  try {
-    const response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers,
+  // Serve fresh cache immediately if within TTL and revalidate silently? Only skip network if ultra-fresh (< 2s)
+  if (isRead) {
+    const cached = apiCache.get(endpoint);
+    if (cached && Date.now() - cached.ts < 1500 && CACHE_TTL_MS > 0) {
+      return cached.data as T;
+    }
+    const promise = execute().finally(() => {
+      inflightRequests.delete(endpoint);
     });
-
-    const contentType = response.headers.get('content-type') || '';
-
-    // If server returned non-OK, or returned HTML (static SPA index.html), use live Supabase direct sync
-    if (!response.ok || contentType.includes('text/html') || response.status === 405 || response.status === 404) {
-      return await handleMockFallback<T>(endpoint, options);
-    }
-
-    const text = await response.text();
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      return await handleMockFallback<T>(endpoint, options);
-    }
-  } catch (err: any) {
-    return await handleMockFallback<T>(endpoint, options);
+    inflightRequests.set(endpoint, promise);
+    return promise;
   }
+
+  return execute();
 }
 
 async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -566,13 +635,26 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
 
     if (sb) {
       try {
-        let { data: userRow } = await sb.from('users').select('*').ilike('email', email).maybeSingle();
+        const lookupPromise = sb
+          .from('users')
+          .select('id, name, email, role, hospital_id, status')
+          .ilike('email', email)
+          .maybeSingle();
 
-        // If user not in Supabase, seed from standard demo accounts so row exists permanently
-        if (!userRow) {
+        // Fast 2.5s timeout so slow cold networks never block user login
+        const res: any = await Promise.race([
+          lookupPromise,
+          new Promise(resolve => setTimeout(() => resolve({ data: null, timedOut: true }), 2500)),
+        ]);
+
+        let userRow = res?.data;
+
+        // If user not in Supabase and didn't time out, seed demo user in background or on demand
+        if (!userRow && !res?.timedOut) {
           const defaultUser = MOCK_USERS.find(u => u.email.toLowerCase() === email);
           if (defaultUser) {
-            const { data: created } = await sb.from('users').insert([{
+            userRow = { ...defaultUser };
+            void sb.from('users').insert([{
               id: defaultUser.id,
               name: defaultUser.name,
               email: defaultUser.email,
@@ -582,33 +664,27 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
               status: 'ACTIVE',
               created_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
-            }]).select().single();
-            if (created) userRow = created;
+            }]).then(() => {}, () => {});
           }
         }
 
         if (userRow) {
-          // Ensure demo Sneha Joshi stays aligned with KLE Hospital (H001) so Hospital Admin + Inventory Manager share the primary node
+          // Ensure demo Sneha Joshi stays aligned with KLE Hospital (H001)
           const mockDef = MOCK_USERS.find(u => u.email.toLowerCase() === email);
           if (mockDef && userRow.id === 'U004' && userRow.hospital_id !== mockDef.hospital_id) {
             userRow.hospital_id = mockDef.hospital_id;
             userRow.name = mockDef.name;
-            try {
-              await sb.from('users').update({
-                hospital_id: mockDef.hospital_id,
-                name: mockDef.name,
-                updated_at: new Date().toISOString(),
-              }).eq('id', userRow.id);
-            } catch {}
+            void sb.from('users').update({
+              hospital_id: mockDef.hospital_id,
+              name: mockDef.name,
+              updated_at: new Date().toISOString(),
+            }).eq('id', userRow.id).then(() => {}, () => {});
+          } else {
+            // Fire-and-forget timestamp update & audit log so navigation is instantaneous
+            void sb.from('users').update({ updated_at: new Date().toISOString() }).eq('id', userRow.id).then(() => {}, () => {});
           }
 
-          // 1. Update user updated_at in Supabase
-          try {
-            await sb.from('users').update({ updated_at: new Date().toISOString() }).eq('id', userRow.id);
-          } catch {}
-
-          // 2. Insert audit log event directly in Supabase
-          await logAudit(
+          void logAudit(
             'USER_LOGIN',
             'AUTH',
             userRow.id,
@@ -1787,17 +1863,22 @@ async function handleMockFallback<T>(endpoint: string, options: RequestInit = {}
   if (endpoint === '/database/tables') {
     if (sb) {
       try {
-        const [h, u, d, inv, holds, mov, reqs, tr, al, logs] = await Promise.all([
-          sb.from('hospitals').select('*').order('id'),
-          sb.from('users').select('id, name, email, role, hospital_id, status, created_at, updated_at').order('id'),
-          sb.from('hospital_distances').select('*'),
-          sb.from('blood_inventory').select('*').order('created_at', { ascending: false }),
-          sb.from('inventory_holds').select('*').order('created_at', { ascending: false }),
-          sb.from('inventory_movements').select('*').order('created_at', { ascending: false }),
-          sb.from('blood_requests').select('*').order('created_at', { ascending: false }),
-          sb.from('transfers').select('*').order('created_at', { ascending: false }),
-          sb.from('alerts').select('*').order('created_at', { ascending: false }),
-          sb.from('audit_logs').select('*').order('timestamp', { ascending: false }).limit(100),
+        const queriesPromise = Promise.all([
+          sb.from('hospitals').select('*').order('id').limit(50),
+          sb.from('users').select('id, name, email, role, hospital_id, status, created_at, updated_at').order('id').limit(50),
+          sb.from('hospital_distances').select('*').limit(100),
+          sb.from('blood_inventory').select('*').order('created_at', { ascending: false }).limit(100),
+          sb.from('inventory_holds').select('*').order('created_at', { ascending: false }).limit(100),
+          sb.from('inventory_movements').select('*').order('created_at', { ascending: false }).limit(60),
+          sb.from('blood_requests').select('*').order('created_at', { ascending: false }).limit(60),
+          sb.from('transfers').select('*').order('created_at', { ascending: false }).limit(60),
+          sb.from('alerts').select('*').order('created_at', { ascending: false }).limit(60),
+          sb.from('audit_logs').select('*').order('timestamp', { ascending: false }).limit(50),
+        ]);
+
+        const [h, u, d, inv, holds, mov, reqs, tr, al, logs] = await Promise.race([
+          queriesPromise,
+          new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error('Supabase tables query timeout')), 6000)),
         ]);
 
         return {

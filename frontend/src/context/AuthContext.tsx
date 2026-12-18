@@ -13,20 +13,32 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  loading: true,
+  loading: false,
   login: async () => {},
   register: async () => {},
   logout: () => {},
   hasRole: () => false,
 });
 
+function readCachedUser(): User | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = getToken();
+    const raw = localStorage.getItem('demo_user');
+    if (token && raw) {
+      return JSON.parse(raw) as User;
+    }
+  } catch {}
+  return null;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(() => readCachedUser());
+  const [loading, setLoading] = useState<boolean>(() => Boolean(getToken() && !readCachedUser()));
 
   useEffect(() => {
     const token = getToken();
-    if (token) {
+    if (token && !user) {
       api.getMe()
         .then(userData => setUser(userData))
         .catch(() => removeToken())
@@ -50,6 +62,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     removeToken();
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('demo_user');
+    }
     setUser(null);
   };
 

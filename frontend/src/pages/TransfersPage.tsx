@@ -17,8 +17,13 @@ export const TransfersPage: React.FC = () => {
 
   useEffect(() => {
     fetchTransfers();
-    const interval = setInterval(fetchTransfers, 5000);
-    return () => clearInterval(interval);
+    const interval = setInterval(fetchTransfers, 20000);
+    const onUpdate = () => fetchTransfers();
+    window.addEventListener('bloodbank-workflow-updated', onUpdate);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('bloodbank-workflow-updated', onUpdate);
+    };
   }, []);
 
   const handleConfirmReceipt = async (transferId: string) => {

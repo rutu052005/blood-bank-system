@@ -39,7 +39,7 @@ export const RequestsPage: React.FC = () => {
 
   useEffect(() => {
     fetchRequests();
-    const interval = setInterval(fetchRequests, 5000);
+    const interval = setInterval(fetchRequests, 20000);
     const onUpdate = () => fetchRequests();
     window.addEventListener('bloodbank-workflow-updated', onUpdate);
     return () => {

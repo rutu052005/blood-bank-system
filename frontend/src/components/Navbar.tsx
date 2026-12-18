@@ -30,7 +30,7 @@ export const Navbar: React.FC = () => {
     };
 
     fetchAlerts();
-    const interval = setInterval(fetchAlerts, 5000);
+    const interval = setInterval(fetchAlerts, 20000);
     const onUpdate = () => fetchAlerts();
     window.addEventListener('bloodbank-workflow-updated', onUpdate);
     return () => {
