@@ -163,8 +163,8 @@ export const RequestDetail: React.FC = () => {
           </div>
         </div>
 
-        {/* Action Buttons for Authorized Review */}
-        {hasRole('SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'REQUEST_MANAGER') && request.status !== 'FULFILLED' && (
+        {/* Action Buttons for Authorized Review (Admin / Hospital Admin) */}
+        {hasRole('SYSTEM_ADMIN', 'HOSPITAL_ADMIN') && request.status !== 'FULFILLED' && (
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowConfirmModal('APPROVED')}
@@ -243,7 +243,7 @@ export const RequestDetail: React.FC = () => {
                   <span className="font-mono font-bold text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-800">
                     Score: {match.total_score} / 100
                   </span>
-                  {hasRole('SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER', 'REQUEST_MANAGER') && (
+                  {hasRole('SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER') && (
                     <div className="flex items-center gap-1.5">
                       <button
                         disabled={holdingId === match.inventory_id}

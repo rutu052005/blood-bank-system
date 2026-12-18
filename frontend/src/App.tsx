@@ -34,6 +34,14 @@ const RouteFallback: React.FC = () => (
   </div>
 );
 
+const RoleGuard: React.FC<{ roles: string[]; children: React.ReactElement }> = ({ roles, children }) => {
+  const { hasRole } = useAuth();
+  if (!hasRole(...roles)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+};
+
 const ProtectedLayout: React.FC = () => {
   const { user, loading } = useAuth();
 
@@ -62,20 +70,20 @@ const ProtectedLayout: React.FC = () => {
               <Routes>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/engine-control" element={<EngineControlCenter />} />
+                <Route path="/engine-control" element={<RoleGuard roles={['SYSTEM_ADMIN']}><EngineControlCenter /></RoleGuard>} />
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/inventory/:id" element={<InventoryDetail />} />
                 <Route path="/requests" element={<RequestsPage />} />
                 <Route path="/requests/:id" element={<RequestDetail />} />
                 <Route path="/transfers" element={<TransfersPage />} />
-                <Route path="/expiry" element={<ExpiryPage />} />
+                <Route path="/expiry" element={<RoleGuard roles={['SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER']}><ExpiryPage /></RoleGuard>} />
                 <Route path="/alerts" element={<AlertsPage />} />
-                <Route path="/reports" element={<ReportsPage />} />
-                <Route path="/audit-logs" element={<AuditLogsPage />} />
-                <Route path="/hospitals" element={<HospitalsPage />} />
-                <Route path="/users" element={<UsersPage />} />
-                <Route path="/database-viewer" element={<DatabaseViewer />} />
-                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/reports" element={<RoleGuard roles={['SYSTEM_ADMIN', 'HOSPITAL_ADMIN']}><ReportsPage /></RoleGuard>} />
+                <Route path="/audit-logs" element={<RoleGuard roles={['SYSTEM_ADMIN', 'HOSPITAL_ADMIN']}><AuditLogsPage /></RoleGuard>} />
+                <Route path="/hospitals" element={<RoleGuard roles={['SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER']}><HospitalsPage /></RoleGuard>} />
+                <Route path="/users" element={<RoleGuard roles={['SYSTEM_ADMIN', 'HOSPITAL_ADMIN']}><UsersPage /></RoleGuard>} />
+                <Route path="/database-viewer" element={<RoleGuard roles={['SYSTEM_ADMIN']}><DatabaseViewer /></RoleGuard>} />
+                <Route path="/settings" element={<RoleGuard roles={['SYSTEM_ADMIN']}><SettingsPage /></RoleGuard>} />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Routes>
             </Suspense>

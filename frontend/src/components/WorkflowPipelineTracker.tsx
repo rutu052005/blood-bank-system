@@ -248,8 +248,8 @@ export const WorkflowPipelineTracker: React.FC<WorkflowPipelineTrackerProps> = (
         </div>
       )}
 
-      {/* Role Action Controls (for Manual Mode / Re-Routing / Re-Verification) */}
-      {onTriggerStep && (
+      {/* Role Action Controls (for Admin / Hospital Admin / Inventory Manager stepping & verification) */}
+      {onTriggerStep && user?.role !== 'REQUEST_MANAGER' && (
         <div className="p-4 rounded-xl bg-black/60 border border-zinc-800 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="text-xs font-mono font-bold text-zinc-300 flex items-center gap-1.5">

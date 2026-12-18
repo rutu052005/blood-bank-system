@@ -19,22 +19,23 @@ import {
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
+  const isRequestManager = user?.role === 'REQUEST_MANAGER';
 
   const links = [
-    { to: '/dashboard', label: 'Executive Dashboard', icon: LayoutDashboard },
-    { to: '/', label: 'Home Portal', icon: Globe },
-    { to: '/engine-control', label: 'Operations Center', icon: Cpu, badge: 'CORE', highlight: true },
-    { to: '/inventory', label: 'Live Inventory', icon: Droplets },
-    { to: '/requests', label: 'Requests & Dispatch', icon: FileSpreadsheet },
+    { to: '/dashboard', label: isRequestManager ? 'Request Overview' : 'Executive Dashboard', icon: LayoutDashboard },
+    { to: '/', label: 'Home Portal', icon: Globe, roles: ['SYSTEM_ADMIN'] },
+    { to: '/engine-control', label: 'Operations Center', icon: Cpu, badge: 'CORE', highlight: true, roles: ['SYSTEM_ADMIN'] },
+    { to: '/requests', label: 'Requests & Dispatch', icon: FileSpreadsheet, badge: isRequestManager ? 'PRIMARY' : undefined, highlight: isRequestManager },
     { to: '/transfers', label: 'Transfers & Delivery', icon: ArrowLeftRight },
-    { to: '/expiry', label: 'Expiry & Shelf-Life', icon: Clock },
     { to: '/alerts', label: 'Alerts & Notifications', icon: Bell },
-    { to: '/reports', label: 'Analytics & Reports', icon: BarChart3 },
-    { to: '/audit-logs', label: 'Compliance & Audit Logs', icon: ShieldCheck },
-    { to: '/hospitals', label: 'Partner Hospitals', icon: Building2 },
+    { to: '/inventory', label: isRequestManager ? 'Check Blood Stock' : 'Live Inventory', icon: Droplets },
+    { to: '/expiry', label: 'Expiry & Shelf-Life', icon: Clock, roles: ['SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER'] },
+    { to: '/reports', label: 'Analytics & Reports', icon: BarChart3, roles: ['SYSTEM_ADMIN', 'HOSPITAL_ADMIN'] },
+    { to: '/audit-logs', label: 'Compliance & Audit Logs', icon: ShieldCheck, roles: ['SYSTEM_ADMIN', 'HOSPITAL_ADMIN'] },
+    { to: '/hospitals', label: 'Partner Hospitals', icon: Building2, roles: ['SYSTEM_ADMIN', 'HOSPITAL_ADMIN', 'INVENTORY_MANAGER'] },
     { to: '/users', label: 'Users & Staff', icon: UsersIcon, roles: ['SYSTEM_ADMIN', 'HOSPITAL_ADMIN'] },
-    { to: '/database-viewer', label: 'DBMS Console & Tables', icon: Database, badge: 'DBMS', highlight: true },
+    { to: '/database-viewer', label: 'DBMS Console & Tables', icon: Database, badge: 'DBMS', highlight: true, roles: ['SYSTEM_ADMIN'] },
     { to: '/settings', label: 'System Settings', icon: Settings, roles: ['SYSTEM_ADMIN'] },
   ];
 

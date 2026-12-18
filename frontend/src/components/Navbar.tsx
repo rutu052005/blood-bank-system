@@ -65,67 +65,71 @@ export const Navbar: React.FC = () => {
           </div>
         </Link>
 
-        {/* Simulated Time Banner Controls */}
-        <div className="hidden md:flex items-center gap-2 bg-zinc-900/90 px-3.5 py-1.5 rounded-xl border border-zinc-800 text-xs shadow-inner">
-          <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
-          <div className="flex items-center gap-1.5 font-mono">
-            <span className="text-zinc-400">Sim:</span>
-            <span className="text-emerald-300 font-bold">{formattedTime}</span>
-            {offsetHours > 0 && (
-              <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-1.5 py-0.5 rounded-md font-sans font-bold border border-emerald-500/30">
-                +{offsetHours}h
-              </span>
-            )}
-          </div>
+        {/* Simulated Time Banner Controls (Admin & Lab Controls Only) */}
+        {user?.role !== 'REQUEST_MANAGER' && (
+          <div className="hidden md:flex items-center gap-2 bg-zinc-900/90 px-3.5 py-1.5 rounded-xl border border-zinc-800 text-xs shadow-inner">
+            <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div className="flex items-center gap-1.5 font-mono">
+              <span className="text-zinc-400">Sim:</span>
+              <span className="text-emerald-300 font-bold">{formattedTime}</span>
+              {offsetHours > 0 && (
+                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-1.5 py-0.5 rounded-md font-sans font-bold border border-emerald-500/30">
+                  +{offsetHours}h
+                </span>
+              )}
+            </div>
 
-          <div className="h-4 w-px bg-zinc-800 mx-1" />
+            <div className="h-4 w-px bg-zinc-800 mx-1" />
 
-          {/* Time Advance Quick Actions */}
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => advanceTime(1)}
-              className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold flex items-center gap-0.5"
-              title="Advance 1 Hour"
-            >
-              <FastForward className="w-3 h-3 text-emerald-400" /> +1h
-            </button>
-            <button
-              onClick={() => advanceTime(24)}
-              className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold"
-              title="Advance 1 Day"
-            >
-              +1d
-            </button>
-            <button
-              onClick={() => advanceTime(72)}
-              className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold"
-              title="Advance 3 Days"
-            >
-              +3d
-            </button>
-            <button
-              onClick={resetTime}
-              className="hover:bg-rose-950/80 text-rose-400 hover:text-rose-300 px-2 py-0.5 rounded-lg transition text-[11px] flex items-center gap-1 ml-1"
-              title="Reset Simulated Clock"
-            >
-              <RotateCcw className="w-3 h-3" /> Reset
-            </button>
+            {/* Time Advance Quick Actions */}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => advanceTime(1)}
+                className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold flex items-center gap-0.5"
+                title="Advance 1 Hour"
+              >
+                <FastForward className="w-3 h-3 text-emerald-400" /> +1h
+              </button>
+              <button
+                onClick={() => advanceTime(24)}
+                className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold"
+                title="Advance 1 Day"
+              >
+                +1d
+              </button>
+              <button
+                onClick={() => advanceTime(72)}
+                className="hover:bg-emerald-950/80 hover:text-emerald-300 text-zinc-300 px-2 py-0.5 rounded-lg transition text-[11px] font-semibold"
+                title="Advance 3 Days"
+              >
+                +3d
+              </button>
+              <button
+                onClick={resetTime}
+                className="hover:bg-rose-950/80 text-rose-400 hover:text-rose-300 px-2 py-0.5 rounded-lg transition text-[11px] flex items-center gap-1 ml-1"
+                title="Reset Simulated Clock"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* SSE & User Section */}
         <div className="flex items-center gap-3">
-          {/* Supabase Live Status / Configuration Trigger */}
-          <button
-            onClick={() => setShowSupabaseModal(true)}
-            className="flex items-center gap-1.5 text-xs text-zinc-300 bg-emerald-950/40 hover:bg-emerald-950/70 px-3 py-1 rounded-full border border-emerald-500/40 transition cursor-pointer"
-            title="Configure Live Supabase Database & Purge Demo Data"
-          >
-            <Database className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="hidden sm:inline text-[11px] font-mono font-bold text-emerald-300">
-              SUPABASE SYNC
-            </span>
-          </button>
+          {/* Supabase Live Status / Configuration Trigger (Admin Only) */}
+          {user?.role === 'SYSTEM_ADMIN' && (
+            <button
+              onClick={() => setShowSupabaseModal(true)}
+              className="flex items-center gap-1.5 text-xs text-zinc-300 bg-emerald-950/40 hover:bg-emerald-950/70 px-3 py-1 rounded-full border border-emerald-500/40 transition cursor-pointer"
+              title="Configure Live Supabase Database & Purge Demo Data"
+            >
+              <Database className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden sm:inline text-[11px] font-mono font-bold text-emerald-300">
+                SUPABASE SYNC
+              </span>
+            </button>
+          )}
 
           {/* SSE Live Status Indicator */}
           <div className="flex items-center gap-2 text-xs text-zinc-300 bg-zinc-900/90 px-3 py-1 rounded-full border border-zinc-800">

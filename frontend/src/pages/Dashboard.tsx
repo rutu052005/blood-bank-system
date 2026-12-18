@@ -192,6 +192,14 @@ export const Dashboard: React.FC = () => {
   }));
 
   const COLORS = ['#10b981', '#06b6d4', '#3b82f6', '#f59e0b', '#8b5cf6', '#64748b'];
+  const isRequestManager = user?.role === 'REQUEST_MANAGER';
+  const myHospitalRequests = user?.hospital_id
+    ? requests.filter(r => r.requesting_hospital_id === user.hospital_id)
+    : requests;
+  const myIncomingTransfers = user?.hospital_id
+    ? transfers.filter(t => t.destination_hospital_id === user.hospital_id && t.status === 'IN_TRANSIT')
+    : transfers.filter(t => t.status === 'IN_TRANSIT');
+  const recentRequestsList = (isRequestManager ? myHospitalRequests : requests).slice(0, 5);
 
   return (
     <div className="space-y-6">
@@ -199,7 +207,7 @@ export const Dashboard: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-extrabold text-white tracking-tight flex items-center gap-2">
-            Executive Live Dashboard
+            {isRequestManager ? 'Request Manager Workspace' : 'Executive Live Dashboard'}
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400" />
             {loading && (
               <span className="text-[10px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-full">
@@ -208,15 +216,26 @@ export const Dashboard: React.FC = () => {
             )}
           </h1>
           <p className="text-xs text-zinc-400">
-            Real-time network statistics and live emergency resource coordination.
+            {isRequestManager
+              ? `Issue blood requests for ${user?.hospital_name || user?.hospital_id}, track availability notifications & confirm incoming deliveries.`
+              : 'Real-time network statistics and live emergency resource coordination.'}
           </p>
         </div>
-        <Link
-          to="/engine-control"
-          className="bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black px-4 py-2 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition self-start sm:self-auto"
-        >
-          <Activity className="w-4 h-4 text-black" /> Open Operations Center
-        </Link>
+        {isRequestManager ? (
+          <Link
+            to="/requests"
+            className="bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black px-4 py-2 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition self-start sm:self-auto"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-black" /> Issue Blood Request
+          </Link>
+        ) : (
+          <Link
+            to="/engine-control"
+            className="bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black px-4 py-2 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition self-start sm:self-auto"
+          >
+            <Activity className="w-4 h-4 text-black" /> Open Operations Center
+          </Link>
+        )}
       </div>
 
       {/* Role-Targeted Live Workflow Notification Strip */}
@@ -266,63 +285,104 @@ export const Dashboard: React.FC = () => {
       )}
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <Link to="/hospitals" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <Building2 className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Hospitals</span>
-          </div>
-          <div className="text-2xl font-black text-white">{hospitals.length}</div>
-          <div className="text-[10px] text-emerald-400 font-semibold mt-1">✓ Active Nodes</div>
-        </Link>
+      {isRequestManager ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <Link to="/requests" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <FileSpreadsheet className="w-5 h-5 text-teal-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">My Requests</span>
+            </div>
+            <div className="text-2xl font-black text-white">{myHospitalRequests.length}</div>
+            <div className="text-[10px] text-teal-400 font-semibold mt-1">Issued by {user?.hospital_id}</div>
+          </Link>
 
-        <Link to="/inventory" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <Droplets className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Available Stock</span>
-          </div>
-          <div className="text-2xl font-black text-white">{availableUnitsTotal}</div>
-          <div className="text-[10px] text-zinc-400 font-medium mt-1">Total Units</div>
-        </Link>
+          <Link to="/transfers" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <ArrowLeftRight className="w-5 h-5 text-cyan-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Incoming Delivery</span>
+            </div>
+            <div className="text-2xl font-black text-white">{myIncomingTransfers.length}</div>
+            <div className="text-[10px] text-cyan-400 font-semibold mt-1">Confirm Receipt Ready</div>
+          </Link>
 
-        <Link to="/requests" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <FileSpreadsheet className="w-5 h-5 text-teal-400 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Pending</span>
-          </div>
-          <div className="text-2xl font-black text-white">{pendingCount}</div>
-          <div className="text-[10px] text-teal-400 font-semibold mt-1">Awaiting Dispatch</div>
-        </Link>
+          <Link to="/alerts" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-amber-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <Bell className="w-5 h-5 text-amber-400 animate-pulse" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">My Inbox</span>
+            </div>
+            <div className="text-2xl font-black text-amber-400">{myWorkflowAlerts.length}</div>
+            <div className="text-[10px] text-amber-400 font-semibold mt-1">Available / Alert Updates</div>
+          </Link>
 
-        <Link to="/transfers" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <ArrowLeftRight className="w-5 h-5 text-cyan-400 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Transfers</span>
-          </div>
-          <div className="text-2xl font-black text-white">{activeTransfersCount}</div>
-          <div className="text-[10px] text-cyan-400 font-semibold mt-1">In Transit</div>
-        </Link>
+          <Link to="/inventory" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <Droplets className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Network Stock</span>
+            </div>
+            <div className="text-2xl font-black text-white">{availableUnitsTotal}</div>
+            <div className="text-[10px] text-zinc-400 font-medium mt-1">View Available Units</div>
+          </Link>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <Link to="/hospitals" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <Building2 className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Hospitals</span>
+            </div>
+            <div className="text-2xl font-black text-white">{hospitals.length}</div>
+            <div className="text-[10px] text-emerald-400 font-semibold mt-1">✓ Active Nodes</div>
+          </Link>
 
-        <Link to="/expiry" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-rose-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <Clock className="w-5 h-5 text-rose-400 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Critical Expiry</span>
-          </div>
-          <div className="text-2xl font-black text-rose-400">{criticalExpiryCount}</div>
-          <div className="text-[10px] text-zinc-400 font-medium mt-1">{nearExpiryCount} Near Expiry</div>
-        </Link>
+          <Link to="/inventory" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <Droplets className="w-5 h-5 text-emerald-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Available Stock</span>
+            </div>
+            <div className="text-2xl font-black text-white">{availableUnitsTotal}</div>
+            <div className="text-[10px] text-zinc-400 font-medium mt-1">Total Units</div>
+          </Link>
 
-        <Link to="/alerts" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-amber-500/40 transition group">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <AlertTriangle className="w-5 h-5 text-amber-400 animate-pulse" />
-            <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Alerts</span>
-          </div>
-          <div className="text-2xl font-black text-amber-400">{unackCriticalAlerts}</div>
-          <div className="text-[10px] text-amber-400 font-semibold mt-1">Requires Action</div>
-        </Link>
-      </div>
+          <Link to="/requests" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <FileSpreadsheet className="w-5 h-5 text-teal-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Pending</span>
+            </div>
+            <div className="text-2xl font-black text-white">{pendingCount}</div>
+            <div className="text-[10px] text-teal-400 font-semibold mt-1">Awaiting Dispatch</div>
+          </Link>
 
-      {/* 4 CORE OPERATIONAL ENGINES (User-Understandable Naming & In-Page Visual Implementations) */}
+          <Link to="/transfers" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-emerald-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <ArrowLeftRight className="w-5 h-5 text-cyan-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Transfers</span>
+            </div>
+            <div className="text-2xl font-black text-white">{activeTransfersCount}</div>
+            <div className="text-[10px] text-cyan-400 font-semibold mt-1">In Transit</div>
+          </Link>
+
+          <Link to="/expiry" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-rose-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <Clock className="w-5 h-5 text-rose-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Critical Expiry</span>
+            </div>
+            <div className="text-2xl font-black text-rose-400">{criticalExpiryCount}</div>
+            <div className="text-[10px] text-zinc-400 font-medium mt-1">{nearExpiryCount} Near Expiry</div>
+          </Link>
+
+          <Link to="/alerts" className="bg-[#090d16] p-4 rounded-2xl border border-zinc-800 shadow-sm hover:border-amber-500/40 transition group">
+            <div className="flex items-center justify-between text-zinc-400 mb-2">
+              <AlertTriangle className="w-5 h-5 text-amber-400 animate-pulse" />
+              <span className="text-[10px] font-bold text-zinc-400 uppercase font-mono">Alerts</span>
+            </div>
+            <div className="text-2xl font-black text-amber-400">{unackCriticalAlerts}</div>
+            <div className="text-[10px] text-amber-400 font-semibold mt-1">Requires Action</div>
+          </Link>
+        </div>
+      )}
+
+      {/* 4 CORE OPERATIONAL ENGINES (Shown for Admin / Operations Oversight, hidden for Request Manager) */}
+      {!isRequestManager && (
       <div className="space-y-4 pt-2">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
@@ -600,6 +660,7 @@ export const Dashboard: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {/* Visual Analytics Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -656,7 +717,7 @@ export const Dashboard: React.FC = () => {
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            Recent Priority Requests
+            {isRequestManager ? 'My Hospital Blood Requests' : 'Recent Priority Requests'}
           </h2>
           <Link to="/requests" className="text-xs text-emerald-400 font-bold hover:underline flex items-center gap-1">
             View All <ChevronRight className="w-3.5 h-3.5" />
@@ -676,7 +737,7 @@ export const Dashboard: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60 font-medium">
-              {requests.slice(0, 5).map((req) => (
+              {recentRequestsList.map((req) => (
                 <tr key={req.id} className="hover:bg-zinc-900/50 transition">
                   <td className="p-3 font-mono font-bold text-white">
                     <Link to={`/requests/${req.id}`} className="hover:underline text-emerald-400">
